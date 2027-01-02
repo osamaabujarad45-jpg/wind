@@ -187,7 +187,7 @@ try {
   const openShop = async (phone, name, kind) => {
     const { token } = await register(phone, name);
     const { merchant } = await call('/merchant/apply', { token, body: { name, category: 'grocery', kind, city: 'tulkarm',
-      point: { latitude: 32.312, longitude: 35.029 }, phone, licenceNo: 'TL-' + phone, licenceExpiresAt: Date.now() + 365 * day, hours } });
+      point: { latitude: 32.312, longitude: 35.029 }, phone, licenceNo: 'TL-' + phone, payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * day, hours } });
     assert.equal((await search(name)).merchants.length, 0);
     await upload(token, image, 403);
     await call(`/admin/merchants/${merchant.id}`, { token: admin, body: { status: 'active' } });

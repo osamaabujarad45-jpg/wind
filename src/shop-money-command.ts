@@ -1,3 +1,4 @@
+import { payoutChannels, type PayoutChannel } from './merchant-payout-rules.ts';
 import { newRequestId } from './command-id.ts';
 import { serverNow } from './api-clock.ts';
 import { moneyDetail, moneyDetailKey, validMoneyDetail } from './shop-money-rules.ts';
@@ -7,7 +8,7 @@ import { moneyDetail, moneyDetailKey, validMoneyDetail } from './shop-money-rule
 // Recovery ALWAYS checks the read-only server receipt first and never blindly re-POSTs,
 // so even a total keychain write failure followed by a restart cannot resurrect a refused debit.
 export type ShopMoneyDraft = { targetId: number; amountAgorot: number; detail: string } & (
-  | { kind: 'payout'; shopName: string }
+  | { kind: 'payout'; shopName: string; expectedTermsVersion?: number }
   | { kind: 'refund'; refundedAgorot: number; additional?: true }
 );
 export type ShopMoneySettled = 'refused' | 'recorded';
@@ -25,12 +26,12 @@ type IO = {
   receipt: (path: string) => Promise<unknown>;
 };
 export type ShopMoneyResult = { pending: ShopMoneyCommand[]; cleanupFailed?: boolean } & (
-  | { state: 'recorded'; command: ShopMoneyCommand; refundAgorot?: number }
+  | { state: 'recorded'; command: ShopMoneyCommand; refundAgorot?: number; payoutChannel?: PayoutChannel; reference?: string }
   | { state: 'refused'; command: ShopMoneyCommand; error: unknown }
   | { state: 'pending'; command?: ShopMoneyCommand; error?: unknown }
 );
 type SettledResult = Exclude<ShopMoneyResult, { state: 'pending' }>;
-type ReceiptEntry = { targetId: number; actorId: number; amountAgorot: number; detail: string };
+type ReceiptEntry = { targetId: number; actorId: number; amountAgorot: number; detail: string; payoutChannel?: PayoutChannel | null; reference?: string };
 
 // A receipt recovered from the orders list can be newer than the detail
 // screen's offline snapshot. Refunds are append-only. Keep only amounts,
@@ -117,13 +118,12 @@ async function save(store: ShopMoneyStore, key: string, items: ShopMoneyCommand[
 // change, while the target, reference, amount and refund preconditions cannot.
 function moneyFields(draft: ShopMoneyDraft) {
   const { amountAgorot, detail } = draft;
-  if (draft.kind === 'payout') return { amountAgorot, reference: detail };
+  if (draft.kind === 'payout') return { amountAgorot, reference: detail, expectedTermsVersion: draft.expectedTermsVersion };
   return { amountAgorot, reason: detail, expectedRefundAgorot: draft.refundedAgorot, additionalRefund: draft.additional };
 }
 
 function comparableFields(draft: ShopMoneyDraft) {
-  const { amountAgorot, detail } = draft;
-  if (draft.kind === 'payout') return { amountAgorot, reference: moneyDetailKey(detail) };
+  if (draft.kind === 'payout') return { ...moneyFields(draft), reference: moneyDetailKey(draft.detail) };
   return moneyFields(draft);
 }
 
@@ -136,11 +136,19 @@ function receiptPath(command: ShopMoneyCommand) {
   return `/admin/orders/${command.targetId}/shop/refund/${command.requestId}`;
 }
 
+function matchesPayout(entry: ReceiptEntry, command: Extract<ShopMoneyCommand, { kind: 'payout' }>) {
+  if (moneyDetailKey(entry.detail) !== moneyDetailKey(command.detail)) return false;
+  // An installed command may recover a historical payout that predates channel capture.
+  if (command.expectedTermsVersion === undefined && entry.payoutChannel == null) return true;
+  if (!entry.payoutChannel || !payoutChannels.includes(entry.payoutChannel)) return false;
+  return entry.reference === entry.detail;
+}
+
 function entryMatches(entry: ReceiptEntry, command: ShopMoneyCommand) {
   if (entry.targetId !== command.targetId) return false;
   if (entry.actorId !== command.actorId) return false;
   if (entry.amountAgorot !== command.amountAgorot) return false;
-  if (command.kind === 'payout') return moneyDetailKey(entry.detail) === moneyDetailKey(command.detail);
+  if (command.kind === 'payout') return matchesPayout(entry, command);
   return entry.detail === command.detail;
 }
 
@@ -151,7 +159,12 @@ async function post(send: IO['send'], command: ShopMoneyCommand) {
   const path = command.kind === 'payout' ? `/admin/merchants/${targetId}/payout` : `/admin/orders/${targetId}/shop/refund`;
   const receipt = readReceipt(await send(path, body), command);
   if (!receipt.entry || !entryMatches(receipt.entry, command)) throw new Error('invalid_response');
-  return receipt.refundAgorot;
+  return receiptFields(receipt);
+}
+
+function receiptFields(receipt: Receipt) {
+  if (receipt.kind === 'payout') return { payoutChannel: receipt.entry?.payoutChannel ?? undefined, reference: receipt.entry?.reference };
+  return { refundAgorot: receipt.refundAgorot };
 }
 
 // Only an explicit refusal from the money handler spends the intent. A proxy,
@@ -159,7 +172,7 @@ async function post(send: IO['send'], command: ShopMoneyCommand) {
 const refusals = new Map([
   [400, ['invalid_input', 'invalid_request_id', 'invalid_amount']],
   [404, ['not_found']],
-  [409, ['command_expired', 'insufficient_balance', 'idempotency_conflict', 'order_changed', 'payout_already_recorded',
+  [409, ['terms_missing', 'terms_stale', 'below_minimum', 'not_due', 'command_expired', 'insufficient_balance', 'idempotency_conflict', 'order_changed', 'payout_already_recorded',
     'refund_already_recorded', 'shop_state', 'fault_required']],
 ]);
 
@@ -220,8 +233,8 @@ async function deliver(io: IO, command: ShopMoneyCommand, pending: ShopMoneyComm
   const rest = pending.filter(item => item.targetId !== command.targetId);
   let result: SettledResult;
   try {
-    const refundAgorot = await post(io.send, command);
-    result = { state: 'recorded', command, refundAgorot, pending: rest };
+    const fields = await post(io.send, command);
+    result = { state: 'recorded', command, ...fields, pending: rest };
   } catch (error) {
     if (!refused(error)) return { state: 'pending', command, pending, error };
     result = { state: 'refused', command, error, pending: rest };
@@ -282,7 +295,7 @@ async function reconcileByReceipt(io: IO, saved: ShopMoneyCommand, pending: Shop
   if (!entryMatches(payload.entry, saved)) {
     return { state: 'pending', command: saved, error: new Error('idempotency_conflict'), pending };
   }
-  return { state: 'recorded', command: saved, refundAgorot: payload.refundAgorot, pending: rest };
+  return { state: 'recorded', command: saved, ...receiptFields(payload), pending: rest };
 }
 
 type RefundDraft = Extract<ShopMoneyDraft, { kind: 'refund' }>;

@@ -15,6 +15,7 @@ import { merchantCommission } from '../src/merchant-order-state.ts';
 import { city, commissionOn, defaultSettings, goodsCapFor } from '../src/model.ts';
 import { apiCaller, assertDamageCaught, assertShiftMatchesApp } from './support/api.mjs';
 import { privateControlProxy } from './support/control-proxy.mjs';
+import { bankTerms, checkIntervals, checkLegacyTerms, checkPayoutApplication, noPayoutData, payoutWeek } from './support/merchant-payout.mjs';
 import { checkMoneyLogout, checkShopMoney } from './support/shop-money.mjs';
 import { checkRefundCustody } from './support/shop-refund.mjs';
 import { checkCancellationRequests } from './support/shop-cancellation.mjs';
@@ -42,7 +43,7 @@ async function checkApplicationHours(admin, point) {
   const phone = '0599510096';
   const { token } = await call('/auth/register', { body: { phone, name: 'Shift owner', password: 'secret1' } });
   const hours = [{ weekday: 6, openMinute: 1200, closeMinute: 90 }];
-  const shop = { name: 'Weekly bakery', kind: 'bakery', city: 'tulkarm', point, phone, licenceNo: 'WH-1',
+  const shop = { ...bankTerms, name: 'Weekly bakery', kind: 'bakery', city: 'tulkarm', point, phone, licenceNo: 'WH-1',
     licenceExpiresAt: Date.now() + 365 * 86_400_000, hours };
   const apply = '/merchant/apply';
   await err(apply, { token, body: { ...shop, hours: [] } }, 400, 'invalid_input');
@@ -92,7 +93,7 @@ try {
     phone: '0599510002', licenceNo: 'TL-2', licenceExpiresAt: Date.now() + 365 * 86_400_000 } }, 409, 'shop_town_closed');
   await err('/merchant/apply', { token: owner.token, body: { name: 'Pharmacy', category: 'pharmacy', city: 'tulkarm', point: shopPoint, phone: '0599510002',
     licenceNo: 'TL-1', licenceExpiresAt: Date.now() + 365 * 86_400_000 } }, 409, 'category_closed'); // DLV-19
-  const applied = await call('/merchant/apply', { token: owner.token, body: { name: 'Fresh Bakery', category: 'bakery', city: 'tulkarm', point: shopPoint,
+  const applied = await call('/merchant/apply', { token: owner.token, body: { ...bankTerms, name: 'Fresh Bakery', category: 'bakery', city: 'tulkarm', point: shopPoint,
     phone: '0599510002', licenceNo: 'TL-2', licenceExpiresAt: Date.now() + 365 * 86_400_000 } });
   assert.equal(applied.merchant.status, 'pending');
   assert.equal(applied.merchant.deliveryFeeAgorot, 1000, 'new shops charge ₪10 for delivery');
@@ -105,6 +106,11 @@ try {
   const approved = await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 3000, deliveryFeeAgorot: 1000,
     serviceFeeAgorot: 200, commissionBps: 1000 } });
   assert.equal(approved.status, 'active');
+  assert.equal(applied.merchant.payoutTermsVerifiedAt, null);
+  assert.equal(approved.payoutAccountRef, bankTerms.payoutAccountRef);
+  assert.equal(approved.payoutTermsVersion, 1);
+  assert.ok(approved.payoutTermsVerifiedAt);
+  assert.equal((await call('/merchant', { token: owner.token })).merchant.payoutAccountRef, bankTerms.payoutAccountRef);
   assert.equal(Number((await one("SELECT COUNT(*) n FROM security_events WHERE action = 'MERCHANT_APPROVED'")).n), 1);
 
   // ---- catalogue (DLV-01, MER-02) ----
@@ -124,6 +130,8 @@ try {
   await call(`/merchant/items/${hidden.id}`, { token: owner.token, body: { available: false } });
   const listed = await call(`/shop/merchants/${merchantId}`, { token: customer.token });
   assert.equal(listed.merchant.open, true);
+  noPayoutData(listed);
+  noPayoutData(await call('/shop/merchants?city=tulkarm', { token: customer.token }));
   assert.equal(listed.items.find(i => i.id === hidden.id)?.available, false, 'an unavailable item remains visible as sold out');
   assert.equal(listed.merchant.commissionBps, undefined, 'customers do not see the commission');
 
@@ -146,6 +154,7 @@ try {
   const commandExpiresAt = Date.now() + 60_000;
   const placement = { ...placeBody, requestId, commandExpiresAt };
   let order = await call('/orders', { token: customer.token, body: placement });
+  noPayoutData(order);
   assert.equal((await one('SELECT commission_bps FROM shop_orders WHERE order_id = ?', order.id)).commission_bps, 1000);
   // Older releases accepted this pickup within 20 km of Tulkarm. It resolves to Qalqilya.
   const setStoredPin = (lat, lng) => persistence.atomic({ purpose: 'test' }, () =>
@@ -366,6 +375,7 @@ try {
 
   // ---- the captain accepts; codes stay hidden from them (§2.1a) ----
   order = await call(`/jobs/${order.id}/accept`, { token: captain.token, body: {} });
+  noPayoutData(order);
   assert.equal(order.status, 'assigned');
   assert.equal(order.commission, commissionOn(10, defaultSettings.commission), 'commission is on the delivery fee only');
   assert.equal(order.shop.pickupCode, null);
@@ -607,8 +617,13 @@ try {
     amountAgorot: 99 } }, 409, 'idempotency_conflict');
   await err(`/admin/merchants/${merchantId}/payout`, { ...blockedPayout, body: { ...blockedPayout.body,
     requestId: blockedPayout.body.requestId.toUpperCase() } }, 409, 'insufficient_balance');
+  checkIntervals();
+  await checkLegacyTerms({ call, err, admin, db: persistence, merchantId });
   const payoutId = randomUUID();
-  statement = await call(`/admin/merchants/${merchantId}/payout`, { token: admin.token, body: { amountAgorot: goods - 300, reference: 'BANK-2', requestId: payoutId } });
+  statement = await payoutWeek(-1, () => call(`/admin/merchants/${merchantId}/payout`, { token: admin.token,
+    body: { amountAgorot: goods - 300, reference: 'BANK-2', requestId: payoutId, expectedTermsVersion: 2 } }));
+  assert.equal(statement.entries[0].payoutChannel, 'bank_transfer');
+  assert.equal(typeof (await call('/admin/merchants', { token: admin.token })).merchants.find(m => m.id === merchantId).lastPayoutAt, 'number');
   assert.equal(statement.balanceAgorot, 0);
   assert.equal((await call(`/admin/merchants/${merchantId}/payout`, { token: admin.token, body: { amountAgorot: goods - 300, reference: 'BANK-2', requestId: payoutId } })).balanceAgorot, 0, 'a retried payout is not paid twice');
 
@@ -622,6 +637,7 @@ try {
   await call(`/merchant/items/${bread.id}`, { token: owner.token, body: { section: 'Bread', nameAr: 'خبز', nameEn: 'Bread', priceAgorot: 600 } });
   await call(`/merchant/items/${tomatoes.id}`, { token: owner.token, body: { available: false } });
   const again = await call(`/orders/${order.id}/shop/again`, { token: customer.token, body: {} });
+  noPayoutData(again);
   assert.deepEqual(again.changes.map(c => c.kind).sort(), ['price', 'unavailable']);
   assert.equal(again.lines.length, 2);
 
@@ -1021,11 +1037,13 @@ try {
 
   if (persistence.backend === 'postgres') {
     const denied = [
-      [`/admin/merchants/${merchantId}/payout`, { amountAgorot: 1, reference: 'DUTY-CHANGE', requestId: randomUUID() }],
+      [`/admin/merchants/${merchantId}/payout`, { amountAgorot: 100, reference: 'DUTY-CHANGE', requestId: randomUUID() }],
       [`/admin/orders/${fifo.id}/shop/refund`, { amountAgorot: 1, reason: 'Duty changed', requestId: randomUUID() }],
     ];
     await persistence.atomic({ purpose: 'test' }, () => persistence.run("UPDATE users SET staff_role='support' WHERE id=?", reviewer.user.id));
     try {
+      noPayoutData(await call('/admin/merchants', { token: reviewer.token }));
+      await err(`/admin/merchants/${merchantId}/statement`, { token: reviewer.token }, 403, 'forbidden');
       for (const [path, body] of denied) {
         await err(path + '/' + randomUUID(), { token: reviewer.token }, 403, 'forbidden');
         await err(path, { token: reviewer.token, body }, 403, 'forbidden');
@@ -1033,11 +1051,26 @@ try {
     } finally {
       await persistence.atomic({ purpose: 'test' }, () => persistence.run('UPDATE users SET staff_role=NULL WHERE id=?', reviewer.user.id));
     }
+    const payoutPath = `/admin/merchants/${merchantId}`;
+    await persistence.atomic({ purpose: 'test' }, () => persistence.run("UPDATE users SET staff_role='finance' WHERE id=?", reviewer.user.id));
+    try {
+      const changed = await call(payoutPath, { token: reviewer.token, body: {
+        verifyPayout: true, expectedTermsVersion: 2, payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100,
+      } });
+      assert.equal(changed.payoutTermsVersion, 3);
+      assert.equal(changed.payoutAccountRef, null);
+      await err(payoutPath, { token: reviewer.token, body: { commissionBps: 0 } }, 403, 'forbidden');
+      const old = await call(payoutPath + '/payout/' + payoutId, { token: reviewer.token });
+      assert.equal(old.entry.payoutChannel, 'bank_transfer');
+      assert.equal(old.entry.reference, 'BANK-2');
+    } finally {
+      await persistence.atomic({ purpose: 'test' }, () => persistence.run('UPDATE users SET staff_role=NULL WHERE id=?', reviewer.user.id));
+    }
     for (const [path, body] of denied) {
       // A lost 403 can be automatically replayed by an installed client.
       await err(path, { token: reviewer.token, body }, 403, 'forbidden');
       assert.equal((await call(path + '/' + body.requestId, { token: reviewer.token })).entry, null);
-      await call(path, { token: reviewer.token, body: { ...body, requestId: randomUUID() } });
+      await payoutWeek(path.endsWith('/payout') ? 4 : 0, () => call(path, { token: reviewer.token, body: { ...body, requestId: randomUUID() } }));
     }
     await checkMoneyLogout({ db: persistence, call, phone: reviewerPhone, fetch: realFetch, one,
       base: `http://127.0.0.1:${server.address().port}/api` }, merchantId, fifo.id);
@@ -1098,6 +1131,7 @@ try {
     ]);
   }
 
+  await checkPayoutApplication({ call, err, admin, point: shopPoint });
   console.log('Shop flow: place, edit, accept, weighed and substituted lines with consent, ceiling, packing, pickup code lockout and reset, handover exception, sealed delivery with door cash, money rows, captain cash, payout after handover, ratings and order-again passed');
 } finally {
   globalThis.fetch = realFetch;

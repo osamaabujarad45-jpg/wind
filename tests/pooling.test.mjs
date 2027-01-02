@@ -262,7 +262,7 @@ try {
   // Restaurants open: a customer applies as a restaurant in the shop town.
   const kitchen = await customer('0599300020', 'Kitchen');
   const applied = await call('/merchant/apply', { token: kitchen.token, body: { name: 'Synthetic Falafel', category: 'restaurant', city: 'tulkarm',
-    point: { latitude: 32.3105, longitude: 35.0285 }, phone: '0599300020', licenceNo: 'SYN-1', licenceExpiresAt: Date.now() + 86_400_000 * 300 } });
+    point: { latitude: 32.3105, longitude: 35.0285 }, phone: '0599300020', licenceNo: 'SYN-1', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 86_400_000 * 300 } });
   assert.equal(applied.merchant.category, 'restaurant');
   console.log('Pooling: shared seats, seats per vehicle, parcels beside riders, offers that outlive a shared accept, trip code, along-the-way board, nearby cars and restaurants passed');
 } finally {

@@ -62,7 +62,7 @@ async function setupShop(call, admin, owner) {
       point: shopPoint,
       phone: owner.user.phone,
       licenceNo: 'TL-47',
-      licenceExpiresAt: Date.now() + 365 * 86_400_000,
+      payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000,
     },
   });
   const merchantId = applied.merchant.id;

@@ -2,6 +2,7 @@
 import { cities, crowKm, serviceCities, SERVICE_KM, WEST_BANK_BORDER_POCKETS, WEST_BANK_POCKET_MAX_KM, type CityId, type Point } from './service-area.ts';
 import { isSameTownParcel, PRICING_AREAS_V1, type ParcelStops } from './pricing-areas.ts';
 import type { ItemVariantGroup } from './shop-variants.ts';
+import type { PrivatePayout } from './merchant-payout-rules.ts';
 // The city catalogue and the service-area geometry live in service-area.ts, a leaf module that pricing-areas.ts also
 // imports, so model.ts and pricing-areas.ts never import each other.
 export { cities, crowKm, serviceCities, SERVICE_KM, WEST_BANK_BORDER_POCKETS, WEST_BANK_POCKET_MAX_KM };
@@ -899,7 +900,7 @@ export const lineAgorot = (unitAgorot: number, qtyMilli: number) => Math.round(u
 /** DLV-04: the agreed limit as a goods cap, in agorot, from the estimate and the customer's chosen fraction over it. */
 export const goodsCapFor = (estimateAgorot: number, fraction: number) => estimateAgorot + roundHalfUp(estimateAgorot * fraction);
 export type MerchantItem = { id: number; section: string; nameAr: string; nameEn: string; descriptionAr?: string | null; descriptionEn?: string | null; priceAgorot: number; byWeight: boolean; available: boolean; unavailableUntil?: number | null; photo?: string; variantGroups?: ItemVariantGroup[] };
-export type Merchant = {
+export type Merchant = PrivatePayout & {
   id: number; name: string; category: ShopCategory; city: CityId; point: Point; phone: string | null;
   kind?: ShopKindKey; cover?: string;
   status: 'pending' | 'active' | 'paused'; pausedNew: boolean; open: boolean;

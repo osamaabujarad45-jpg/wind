@@ -1,6 +1,8 @@
 import { useState, type Dispatch, type SetStateAction } from 'react';
 import { CaptainDisclosure } from './captain-disclosure';
 import type { Copy } from './copy';
+import { PayoutFields, usePayoutTerms } from './merchant-payout-fields';
+import type { PayoutTerms } from './merchant-payout-rules';
 import { WeekFields } from './merchant-hours';
 import { readWeek, toDays, type Day } from './merchant-hours-draft';
 import { licenceExpiryError, licenceExpiryText } from './merchant-input';
@@ -14,7 +16,7 @@ import { Button, Choices, ErrorText, Field, fill, Txt, useCopy } from './ui';
 import { useOnce } from './use-once';
 
 type Identity = { name: string; kind: ShopKind; town: CityId; point: Point | null; phone: string };
-export type ShopSubmission = ReturnType<typeof shopDetails> & {
+export type ShopSubmission = ReturnType<typeof shopDetails> & PayoutTerms & {
   licenceNo: string; licenceExpiresAt: number; ownerPhone?: string;
   hours: Merchant['hours']; expectedHours?: Merchant['hours'];
 };
@@ -153,6 +155,7 @@ function weekIssue(week: ReturnType<typeof readWeek>, c: Copy) {
 export function ShopApplication({ shop, admin = false, visible = true, loadChanges, submit }: ApplicationProps) {
   const { c } = useCopy();
   const [draft, setDraft] = useState(() => shopIdentity(shop, admin));
+  const payout = usePayoutTerms(shop);
   const [ownerPhone, setOwnerPhone] = useState(admin ? '' : undefined);
   const [licence, setLicence] = useState(shop?.licenceNo ?? '');
   const [expiry, setExpiry] = useState(() => initialExpiry(shop));
@@ -163,10 +166,10 @@ export function ShopApplication({ shop, admin = false, visible = true, loadChang
   if (!visible) return null;
   const expiresAt = licenceExpiryFromText(expiry);
   const expiryError = licenceExpiryError(expiry, today, expiryTouched) ? c.merchantExpiryNeeded : undefined;
-  const reason = applicationIssue({ draft, licence, expiresAt, today, ownerPhone, week }, c);
+  const reason = applicationIssue({ draft, licence, expiresAt, today, ownerPhone, week }, c) ?? payout.issue;
   async function apply() {
-    if (reason) return;
-    await send({ ...shopDetails(draft), hours: week.hours, expectedHours,
+    if (reason || !payout.terms) return;
+    await send({ ...shopDetails(draft), ...payout.terms, hours: week.hours, expectedHours,
       licenceNo: licence.trim(), licenceExpiresAt: expiresAt, ownerPhone: ownerPhone?.trim() });
   }
   return <>
@@ -176,6 +179,7 @@ export function ShopApplication({ shop, admin = false, visible = true, loadChang
       error={shortEntry(licence, c.merchantLicenceNeeded)} />
     <Field label={c.merchantExpiry} value={expiry} onChangeText={v => setExpiry(licenceExpiryText(v))} disabled={busy}
       onBlur={() => setExpiryTouched(true)} placeholder="2027-12-31" keyboardType="number-pad" maxLength={10} error={expiryError} />
+    <PayoutFields form={payout} busy={busy} />
     <ApplicationHours days={days} update={setDays} busy={busy} />
     <ErrorText>{error}</ErrorText>
     <ApplicationAction admin={admin} busy={busy} blocked={reason} expiryError={expiryError} apply={apply} loadChanges={loadChanges} />

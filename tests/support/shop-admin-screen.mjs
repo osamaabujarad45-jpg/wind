@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { copy, fill } from '../../src/copy.ts';
 import * as model from '../../src/model.ts';
+import * as payoutRules from '../../src/merchant-payout-rules.ts';
 import * as merchantInput from '../../src/merchant-input.ts';
 import * as schedule from '../../src/merchant-hours-draft.ts';
 import * as kinds from '../../src/shop-kinds.ts';
@@ -24,11 +25,12 @@ export function declarations(file, names) {
 
 const source = [
   declarations('use-once.ts'),
+  declarations('merchant-payout-fields.tsx'),
   declarations('merchant-application.tsx'),
   declarations('use-shop-money.ts'),
   declarations('shop-money-recovery.tsx'),
   declarations('shop-ui.tsx', ['ShopAdminPanel', 'ShopFaultFields', 'shopCancelChoices', 'selectedShopCancel', 'ShopCancellationRequest', 'ShopRefundForm', 'useRefundFields', 'useRefundTotal']),
-  declarations('app/admin/merchants.tsx', ['AdminMerchants', 'shopWarnings', 'legacyShopWarning', 'shopTermsAction', 'MerchantRow', 'useStatementRefresh', 'payoutRecorded', 'usePayoutDraft', 'PayoutForm', 'payoutRequirement']),
+  declarations('app/admin/merchants.tsx', ['AdminMerchants', 'shopWarnings', 'legacyShopWarning', 'shopTermsAction', 'approvalTerms', 'MerchantRow', 'PayoutVerification', 'useStatementRefresh', 'payoutRecorded', 'usePayoutDraft', 'PayoutForm', 'payoutRequirement']),
   declarations('app/admin/orders.tsx', ['AdminOrders']),
   'module.exports = { ShopAdminPanel, AdminMerchants, AdminOrders };',
 ].join('\n');
@@ -68,6 +70,7 @@ export function hooks(redraw) {
 function merchantApi(empty, attention, overrides) {
   const merchant = { id: 24, status: 'active', name: 'Bakery', kind: 'bakery', city: 'ramallah',
     point: { latitude: 31.9038, longitude: 35.2034 }, phone: '0599800007', updatedAt: 23, balanceAgorot: 3000, payableAgorot: 3000, minOrderAgorot: 100,
+    payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, payoutTermsVerifiedAt: 22, payoutTermsVersion: 1,
     deliveryFeeAgorot: 200, serviceFeeAgorot: 100, commissionBps: 1000, ...overrides };
   return path => ({
     data: path === '/admin/merchants' ? { merchants: empty ? [] : [merchant] }
@@ -95,7 +98,7 @@ export async function fixture(language, status, fault, { bytes, actor = 7, scree
   const notify = () => { for (const fn of listeners) fn(); };
   let focused = true;
   script.runInNewContext({
-    module: mod, ...model, ...commands, ...moneyRules, ...state, ...merchantInput, ...schedule, WeekFields: 'WeekFields', CaptainDisclosure: 'CaptainDisclosure', ...kinds, fill, space: {}, PinSheet: 'PinSheet',
+    module: mod, ...payoutRules, serverNow: Date.now, ...model, ...commands, ...moneyRules, ...state, ...merchantInput, ...schedule, WeekFields: 'WeekFields', CaptainDisclosure: 'CaptainDisclosure', ...kinds, fill, space: {}, PinSheet: 'PinSheet',
     navigator: webLocks ? { locks: { request: (_key, run) => run() } } : {},
     ...Object.fromEntries(primitives.map(k => [k, k])),
     React: { Fragment: 'Fragment', createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }) },
@@ -148,6 +151,6 @@ function successReceipt(body, actorId) {
   return {
     kind: body.reference ? 'payout' : 'refund', targetId, requestId: body.moneyRequestId, checkedAt: Date.now(),
     refundAgorot: body.reference ? undefined : body.expectedRefundAgorot + body.amountAgorot,
-    entry: { targetId, actorId, detail: body.reference ?? body.reason, amountAgorot: body.amountAgorot },
+    entry: { targetId, actorId, ...(body.reference && { payoutChannel: 'office_cash', reference: body.reference }), detail: body.reference ?? body.reason, amountAgorot: body.amountAgorot },
   };
 }

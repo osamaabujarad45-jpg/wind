@@ -115,6 +115,13 @@ export function migrateMerchantOps(db: { prepare: (sql: string) => { all: () => 
   add('merchants', 'rejected_at', 'INTEGER');
   add('merchants', 'reject_reason', 'TEXT');
   add('merchants', 'auto_publish', 'INTEGER NOT NULL DEFAULT 1');
+  add('merchants', 'payout_channel', "TEXT CHECK (payout_channel IS NULL OR payout_channel IN ('bank_transfer','office_cash'))");
+  add('merchants', 'payout_frequency', "TEXT CHECK (payout_frequency IS NULL OR payout_frequency IN ('weekly','biweekly','monthly'))");
+  add('merchants', 'payout_min_agorot', 'INTEGER CHECK (payout_min_agorot IS NULL OR payout_min_agorot >= 100)');
+  add('merchants', 'payout_account_ref', 'TEXT');
+  add('merchants', 'payout_terms_verified_at', 'INTEGER');
+  add('merchants', 'payout_terms_version', 'INTEGER NOT NULL DEFAULT 0');
+  add('shop_ledger', 'payout_channel', 'TEXT');
   if (!hadAutoPublish) db.exec("UPDATE merchants SET auto_publish = 0 WHERE status <> 'pending'");
   add('shop_orders', 'cancel_requested_at', 'INTEGER');
   add('shop_orders', 'cancel_request_reason', 'TEXT');

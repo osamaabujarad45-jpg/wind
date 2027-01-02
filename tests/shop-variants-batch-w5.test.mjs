@@ -237,7 +237,7 @@ try {
       point: { latitude: 31.9038, longitude: 35.2034 },
       phone: '0599520002',
       licenceNo: 'RAM-W5-2',
-      licenceExpiresAt: Date.now() + 30 * 86_400_000,
+      payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 30 * 86_400_000,
     },
   });
   const merchantId = applied.merchant.id;

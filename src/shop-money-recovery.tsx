@@ -1,4 +1,5 @@
 import { View } from 'react-native';
+import { payoutLabel } from './merchant-payout-fields';
 import { errorCode } from './api';
 import { isolate, ltr, orderCode } from './model';
 import type { ShopMoneyCommand, ShopMoneyResult } from './shop-money-command';
@@ -7,14 +8,16 @@ import { Button, ErrorText, Txt, useCopy } from './ui';
 
 type Props = { book: ShopMoneyBook; targetId?: number; onRecorded?: (refundAgorot?: number) => void };
 
-function useReceiptDetails(command: ShopMoneyCommand) {
+function useReceiptDetails(command: ShopMoneyCommand, result?: ShopMoneyResult) {
   const { c, money } = useCopy();
   const title = command.kind === 'payout' ? c.adminShopPayout : c.ledger_refund;
   const target = command.kind === 'payout'
     ? `${isolate(command.shopName)} · ${ltr('#' + command.targetId)}` : ltr(orderCode(command.targetId));
   const amount = money(command.amountAgorot / 100);
-  const detail = isolate(command.detail);
-  return { heading: `${title} · ${amount}`, target, detail, label: [title, target, amount, detail].join(' · ') };
+  const paid = result?.state === 'recorded' ? result : undefined;
+  const channel = paid?.payoutChannel ? payoutLabel(paid.payoutChannel, c) : undefined;
+  const detail = isolate(paid?.reference ?? command.detail);
+  return { heading: [title, amount, channel].filter(Boolean).join(' · '), target, detail, label: [title, target, amount, detail].join(' · ') };
 }
 
 function ReceiptDetails({ summary, saved }: { summary: ReturnType<typeof useReceiptDetails>; saved?: string }) {
@@ -66,7 +69,7 @@ function refusalCode(error: unknown) {
 function Receipt({ result, book }: Props & { result: Exclude<ShopMoneyResult, { state: 'pending' }> }) {
   const { c, err } = useCopy();
   const { acknowledge, busy } = book;
-  const summary = useReceiptDetails(result.command);
+  const summary = useReceiptDetails(result.command, result);
   if (result.state === 'recorded') return <View style={{ gap: 8 }}>
     <View accessibilityLiveRegion="polite"><ReceiptDetails summary={summary} saved={c.saved} /></View>
     <Button title={c.close} label={`${c.close} · ${summary.label}`} variant="outline"
@@ -74,6 +77,10 @@ function Receipt({ result, book }: Props & { result: Exclude<ShopMoneyResult, { 
   </View>;
   const code = refusalCode(result.error);
   const special: Record<string, string | undefined> = {
+    below_minimum: c.payoutUnderMinimum,
+    terms_missing: c.err_terms_missing,
+    terms_stale: c.err_terms_stale,
+    not_due: c.err_not_due,
     payout_already_recorded: c.err_payout_already_recorded,
     shop_money_no_record: c.err_shop_money_no_record,
     idempotency_conflict: c.err_idempotency_conflict,

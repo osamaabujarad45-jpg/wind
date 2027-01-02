@@ -198,7 +198,7 @@ await modeCall('/location', { who: driver1, body: { latitude: 31.9150, longitude
 const baker = await reg('0599300010', 'مخبز الهاتف');
 const bakery = (await modeCall('/merchant/apply', { who: baker, body: {
   name: 'مخبز الهاتف', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3120, longitude: 35.0290 },
-  phone: baker.user.phone, licenceNo: 'A53-9001', licenceExpiresAt: Date.now() + 365 * 86_400_000,
+  phone: baker.user.phone, licenceNo: 'A53-9001', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000,
 } })).merchant;
 await call(`/admin/merchants/${bakery.id}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 } });
 const shopMode = await call('/session/mode', { token: baker.token, body: { mode: 'shop', expectedRevision: 0 } });

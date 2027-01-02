@@ -57,7 +57,7 @@ try {
   await call(`/admin/users/${captain.user.id}/approve`, { token: admin.token, body: {} });
   const shopPoint = { latitude: 32.3120, longitude: 35.0290 }, home = { latitude: 32.3150, longitude: 35.0250 };
   const { merchant } = await call('/merchant/apply', { token: owner.token, body: { name: 'Corner Grocery', category: 'grocery', city: 'tulkarm', point: shopPoint,
-    phone: '0599520002', licenceNo: 'TL-9', licenceExpiresAt: Date.now() + 365 * 86_400_000 } });
+    phone: '0599520002', licenceNo: 'TL-9', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000 } });
   await call(`/admin/merchants/${merchant.id}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 0, commissionBps: 500 } });
   const rice = await call('/merchant/items', { token: owner.token, body: { section: 'Pantry', nameAr: 'أرز', nameEn: 'Rice', priceAgorot: 1500 } });
   const milk = await call('/merchant/items', { token: owner.token, body: { section: 'Dairy', nameAr: 'حليب', nameEn: 'Milk', priceAgorot: 800 } });

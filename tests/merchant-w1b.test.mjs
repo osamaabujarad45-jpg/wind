@@ -105,7 +105,7 @@ try {
   const other = await register('0599701002', 'Other');
   const customer = await register('0599701003', 'Customer');
 const applyBody = { name: 'W1B Bakery', category: 'bakery', city: 'tulkarm', point: { latitude: 32.312, longitude: 35.029 },
-    phone: '0599701001', licenceNo: 'W1B-1', licenceExpiresAt: Date.now() + 365 * 86_400_000,
+    phone: '0599701001', licenceNo: 'W1B-1', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000,
     hours: Array.from({ length: 7 }, (_, weekday) => ({ weekday, openMinute: 0, closeMinute: 1440 })) };
   const applied = await call('/merchant/apply', { token: owner.token, body: applyBody });
   await call(`/admin/merchants/${applied.merchant.id}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 100, deliveryFeeAgorot: 100, serviceFeeAgorot: 0, commissionBps: 500 } });
@@ -246,6 +246,10 @@ db.prepare('UPDATE merchants SET published_at = NULL, auto_publish = 1, paused_n
   const migrationRow = migrationDb.prepare('SELECT published_at, auto_publish FROM merchants WHERE id = ?').get(migrationId);
   assert.equal(migrationRow.published_at, null);
   assert.equal(migrationRow.auto_publish, 1);
+  assert.deepEqual({ ...migrationDb.prepare(`SELECT payout_channel, payout_frequency, payout_min_agorot,
+    payout_account_ref, payout_terms_verified_at, payout_terms_version FROM merchants WHERE id = ?`).get(migrationId) },
+  { payout_channel: null, payout_frequency: null, payout_min_agorot: null, payout_account_ref: null,
+    payout_terms_verified_at: null, payout_terms_version: 0 });
   migrationDb.close();
   console.log('merchant W1B-1: privacy, history, delete, snooze, hours and publish gates passed');
 } finally {

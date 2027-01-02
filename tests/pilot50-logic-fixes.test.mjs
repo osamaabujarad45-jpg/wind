@@ -525,7 +525,7 @@ async function seedPilot50Actors(ctx) {
 
   const { merchant } = await call('/merchant/apply', dual.dualPerTok, {
     name: 'Pilot Market', category: 'grocery', city: 'tulkarm', point: { latitude: 32.312, longitude: 35.029 },
-    phone: '0599771002', licenceNo: 'PM-50', licenceExpiresAt: Date.now() + 30 * 86_400_000,
+    phone: '0599771002', licenceNo: 'PM-50', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 30 * 86_400_000,
   }, { revision: dual.dualPerRev });
   const hours = Array.from({ length: 7 }, (_, weekday) => ({ weekday, openMinute: 0, closeMinute: 1440 }));
   await call(`/admin/merchants/${merchant.id}`, admin, { status: 'active', minOrderAgorot: 500 });
@@ -783,7 +783,7 @@ test('P0-3 (accountModes=false / PG-parity mode): awaiting_approval shop orders 
 
       const { merchant } = await call('/merchant/apply', { token: owner.token, body: {
         name: 'Legacy Shop', category: 'grocery', city: 'tulkarm', point: { latitude: 32.312, longitude: 35.029 },
-        phone: '0599772002', licenceNo: 'L-P03', licenceExpiresAt: Date.now() + 86400000,
+        phone: '0599772002', licenceNo: 'L-P03', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 86400000,
       } });
       await call('/admin/merchants/' + merchant.id, { token: admin.token, body: { status: 'active', minOrderAgorot: 500 } });
       const item1 = await call('/merchant/items', { token: owner.token, body: { section: 'A', nameAr: 'بندورة', nameEn: 'Tomatoes', priceAgorot: 800, byWeight: true } });

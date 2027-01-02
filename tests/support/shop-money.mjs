@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { payoutWeek } from './merchant-payout.mjs';
 import { inProcess } from '../../src/serial-lock.ts';
 import { acknowledgeShopMoney, pendingShopMoney, refundDraft, sendShopMoney } from '../../src/shop-money-command.ts';
 
@@ -69,7 +70,13 @@ async function lostReply({ admin, reviewer, customer, call, err }, draft) {
   assert.equal((await call(wrong, { token: admin.token })).entry, null);
   const upper = body.moneyRequestId.toUpperCase();
   assert.deepEqual((await call(path + '/' + upper, { token: admin.token })).entry,
-    { actorId, amountAgorot: draft.amountAgorot, targetId: draft.targetId, detail: draft.detail });
+    { actorId, amountAgorot: draft.amountAgorot, targetId: draft.targetId, detail: draft.detail,
+      ...(draft.kind === 'payout' && { payoutChannel: 'bank_transfer', reference: draft.detail }) });
+  if (draft.kind === 'payout') {
+    assert.equal(response.payoutChannel, 'bank_transfer');
+    assert.equal(response.reference, draft.detail);
+    assert.equal(body.expectedTermsVersion, 2);
+  }
   const replay = await call(path, { token: admin.token, body: { ...body, moneyRequestId: upper } });
   assert.equal(replay.requestId, upper);
   assert.equal(replay.kind, draft.kind);
@@ -111,11 +118,13 @@ async function installedPayout({ admin, call, err, one }, merchantId) {
   await err(path, { token: admin.token, body: { ...variant, amountAgorot: 101 } }, 409, 'idempotency_conflict');
   const receipt = await call(`${path}/${variant.requestId}`, { token: admin.token });
   assert.equal(receipt.entry.detail, body.reference);
+  assert.equal(receipt.entry.reference, body.reference);
+  assert.equal(receipt.entry.payoutChannel, 'bank_transfer');
 }
 
 async function payouts(ctx, merchantId) {
   const { admin, call, err, one } = ctx;
-  const draft = { kind: 'payout', targetId: merchantId, shopName: 'Bakery', amountAgorot: 100, detail: 'RECEIPT-A' };
+  const draft = { kind: 'payout', targetId: merchantId, shopName: 'Bakery', expectedTermsVersion: 2, amountAgorot: 100, detail: 'RECEIPT-A' };
   const { path, body, restarted } = await lostReply(ctx, draft);
   const count = async () => Number((await one(`SELECT COUNT(*) AS n FROM shop_ledger
     WHERE merchant_id = ? AND kind = 'payout' AND reference IN ('RECEIPT-A', 'RECEIPT B')`, merchantId)).n);
@@ -132,10 +141,15 @@ async function payouts(ctx, merchantId) {
   await err(path, { token: admin.token, body: { ...body, moneyRequestId: body.moneyRequestId.toUpperCase(), reference: 'OTHER' } }, 409, 'idempotency_conflict');
   await err(path, { token: admin.token, body: { ...body, moneyRequestId: randomUUID(), reference: '\u200f\u2066\u2069' } }, 400, 'invalid_input');
   const receipt = await call(`${path}/${body.moneyRequestId}`, { token: admin.token });
-  assert.deepEqual(receipt.entry, { targetId: merchantId, actorId: admin.user.id, amountAgorot: 100, detail: 'RECEIPT-A' });
+  assert.deepEqual(receipt.entry, { targetId: merchantId, actorId: admin.user.id, amountAgorot: 100, detail: 'RECEIPT-A', payoutChannel: 'bank_transfer', reference: 'RECEIPT-A' });
   assert.equal((await call(`${path}/${randomUUID()}`, { token: admin.token })).entry, null);
   assert.equal(await count(), 1);
-  const spaced = await sendShopMoney(restarted, admin.user.id, { ...draft, detail: 'RECEIPT B' });
+  const early = { ...body, reference: 'TOO-EARLY', moneyRequestId: randomUUID() };
+  await err(path, { token: admin.token, body: early }, 409, 'not_due');
+  const spaced = await payoutWeek(1, async () => {
+    await err(path, { token: admin.token, body: early }, 409, 'not_due');
+    return sendShopMoney(restarted, admin.user.id, { ...draft, detail: 'RECEIPT B' });
+  });
   assert.equal(spaced.state, 'recorded');
   assert.notEqual(spaced.command.requestId, body.moneyRequestId);
   await err(path, { token: admin.token, body: { amountAgorot: 100, reference: 'RECEIPT   B', requestId: randomUUID() } }, 409, 'payout_already_recorded');
@@ -280,10 +294,10 @@ export async function checkMoneyLogout(ctx, merchantId, orderId) {
 
 export async function checkShopMoney(ctx, merchantId, orderId) {
   await payouts(ctx, merchantId);
-  await installedPayout(ctx, merchantId);
+  await payoutWeek(2, () => installedPayout(ctx, merchantId));
   const { path, body } = await refunds(ctx, orderId);
   await race(ctx, path, { ...body, expectedRefundAgorot: 2000, reason: 'Another damaged item' }, 'order_changed');
-  await race(ctx, `/admin/merchants/${merchantId}/payout`, { reference: 'RECEIPT-RACE', amountAgorot: 100 }, 'payout_already_recorded');
+  await payoutWeek(3, () => race(ctx, `/admin/merchants/${merchantId}/payout`, { reference: 'RECEIPT-RACE', amountAgorot: 100 }, 'payout_already_recorded'));
   const payoutsPosted = await ctx.one("SELECT COUNT(*) n FROM shop_ledger WHERE merchant_id = ? AND kind = 'payout' AND reference = 'RECEIPT-RACE'", merchantId);
   assert.equal(Number(payoutsPosted.n), 1);
   const total = await ctx.one("SELECT SUM(amount_agorot) n FROM shop_ledger WHERE order_id = ? AND kind = 'refund'", orderId);

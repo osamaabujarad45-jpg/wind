@@ -293,6 +293,26 @@ for (const language of ['en', 'ar']) {
     assert.equal(bytes.size, 0);
   });
 
+  test(language + ' missing, below-minimum and early payouts have visible blockers', async () => {
+    const c = copy[language];
+    for (const [fields, message] of [
+      [{ payoutChannel: null, payoutTermsVerifiedAt: null, payoutTermsVersion: 0 }, c.err_terms_missing],
+      [{ payoutMinAgorot: 1001 }, c.payoutUnderMinimum],
+      [{ lastPayoutAt: Date.now() }, c.err_not_due],
+    ]) {
+      const job = await fixture(language, '', '', { screen: 'AdminMerchants', merchant: fields });
+      job.find('AdminDisclosure', 'manage').onPress();
+      job.render();
+      job.find('Field', 'amount').onChangeText('10');
+      job.find('Field', 'adminShopReference').onChangeText('DRAFT-10');
+      job.render();
+      assert.equal(job.find('Button', 'adminShopRecordPayout').disabled, true);
+      assert.ok(job.values.some(el => el.props.error === message || el.children.includes(message)));
+      assert.equal(job.requests.length, 0);
+      job.close();
+    }
+  });
+
   test(language + ' a payout draft survives collapsing its shop without sending', async () => {
     const job = await fixture(language, '', '', { screen: 'AdminMerchants' });
     const toggle = (action = 'manage') => {
@@ -324,6 +344,8 @@ for (const language of ['en', 'ar']) {
     await turn();
     job.render();
     assert.ok(job.asked[0].message.includes('PAY-01'));
+    assert.equal(job.requests[0].body.expectedTermsVersion, 1);
+    assert.ok(job.asked[0].message.includes(copy[language].merchantPayoutOffice));
     assert.ok(job.find('Button', 'adminShopRecordPayout').loading);
     assert.ok(job.find('Field', 'adminShopReference').disabled);
     job.fail('network');
@@ -355,7 +377,7 @@ for (const language of ['en', 'ar']) {
     const checking = job.find('Button', 'cashCheckRecord').onPress();
     await turn();
     job.succeed({ kind: 'payout', requestId: job.requests[0].body.moneyRequestId, targetId: 24, checkedAt: Date.now(),
-      entry: { actorId: 7, targetId: 24, amountAgorot: 1050, detail: 'REF-42' } });
+      entry: { actorId: 7, targetId: 24, amountAgorot: 1050, detail: 'REF-42', payoutChannel: 'office_cash', reference: 'REF-42' } });
     await checking;
     job.render();
     await job.find('Button', 'close').onPress();
@@ -472,6 +494,10 @@ function checkReceiptText(list, body, c) {
   assert.ok(text.some(el => el.children.join('').includes(title)), 'a receipt names the transaction');
 }
 
+function assertRecoveredChannel(list, body, c) {
+  if (body.reference) assert.ok(list.values.some(el => el.type === 'Txt' && el.children.join('').includes(c.merchantPayoutOffice)));
+}
+
 async function checkRecovery(list, original, language, details) {
   assert.equal(list.requests.length, 0, 'opening a screen never moves money');
   assert.ok(list.values.some(el => el.type === 'ErrorText' && el.children.includes(copy[language].shopMoneyCheckHint)));
@@ -487,11 +513,13 @@ async function checkRecovery(list, original, language, details) {
   const targetId = body.reference ? 24 : 45;
   list.succeed({ targetId, kind: body.reference ? 'payout' : 'refund', refundAgorot: body.reference ? undefined : body.amountAgorot,
     requestId: body.moneyRequestId, checkedAt: Date.now(), entry: { targetId, actorId: body.expectedActorId,
+    ...(body.reference && { payoutChannel: 'office_cash', reference: body.reference }),
     amountAgorot: body.amountAgorot, detail: body.reference ?? body.reason } });
   await checking;
   list.render();
   await turn();
   checkReceiptText(list, body, copy[language]);
+  assertRecoveredChannel(list, body, copy[language]);
   assert.ok(list.values.some(el => el.type === 'Txt' && el.children.join('').includes(copy[language].saved)));
   assert.ok(!list.values.some(el => el.props.title === copy[language].cashCheckRecord));
   await list.find('Button', 'close').onPress();

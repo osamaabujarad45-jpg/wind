@@ -4,6 +4,8 @@ import { AccessibilityInfo, Platform, View } from 'react-native';
 import { router } from 'expo-router';
 import { api, useApi } from './api';
 import type { Copy } from './copy';
+import { payoutLabel } from './merchant-payout-fields';
+import type { PayoutChannel } from './merchant-payout-rules';
 import { aloud, hhmm, isolate, ltr, orderCode, type Merchant } from './model';
 import { BUSY_EXTRA_MINUTES_VALUES, nextDates } from './merchant-schedule';
 import { windPause } from './merchant-availability';
@@ -21,7 +23,7 @@ type Statement = {
   balanceAgorot: number;
   payableAgorot: number;
   heldAgorot: number;
-  entries: { id: number; orderId: number | null; kind: string; amountAgorot: number; reference: string | null; createdAt: number }[];
+  entries: { id: number; orderId: number | null; kind: string; amountAgorot: number; reference: string | null; payoutChannel?: PayoutChannel; createdAt: number }[];
   nextBefore?: number | null;
 };
 type MerchantSettingsProps = { merchant: Merchant; reload: () => Promise<unknown> };
@@ -261,6 +263,7 @@ function StatementRow({ entry }: { entry: Statement['entries'][number] }) {
   const label = [
     time(entry.createdAt),
     (c as Record<string, string>)[`ledger_${entry.kind}`] ?? entry.kind,
+    entry.payoutChannel ? payoutLabel(entry.payoutChannel, c) : null,
     orderId ? ltr(orderCode(orderId)) : null,
     entry.reference ? isolate(entry.reference) : null,
   ].filter(Boolean).join(' · ');

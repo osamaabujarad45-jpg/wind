@@ -144,7 +144,7 @@ try {
   const center = city('tulkarm');
   const apply = await call('/merchant/apply', { token: owner.token, body: {
     name: 'W1B2 Bakery', kind: 'bakery', category: 'bakery', city: 'tulkarm', point: center,
-    phone: owner.user.phone, licenceNo: 'W1B2', licenceExpiresAt: now + 365 * day,
+    phone: owner.user.phone, licenceNo: 'W1B2', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: now + 365 * day,
   } });
   const merchantId = apply.merchant.id;
   await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 100, deliveryFeeAgorot: 100, serviceFeeAgorot: 0, commissionBps: 1000 } });
@@ -209,7 +209,7 @@ try {
   assert.equal((await call('/merchant/statement?limit=2', { token: owner.token })).heldAgorot, 0);
 
   const adminOwner = await register('0599800005', 'Admin Created Owner');
-  const adminShopBody = { ownerPhone: adminOwner.user.phone, phone: '0599800011', name: 'Admin Bakery', kind: 'bakery', city: 'tulkarm', point: center, licenceNo: 'ADMIN-W1B2', licenceExpiresAt: now + 365 * day };
+  const adminShopBody = { ownerPhone: adminOwner.user.phone, phone: '0599800011', name: 'Admin Bakery', kind: 'bakery', city: 'tulkarm', point: center, licenceNo: 'ADMIN-W1B2', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: now + 365 * day };
   await expectError('/admin/merchants', { token: admin.token, body: { ...adminShopBody, licenceNo: '' } }, 400, 'invalid_input');
   await expectError('/admin/merchants', { token: admin.token, body: { ...adminShopBody, licenceExpiresAt: undefined } }, 400, 'invalid_input');
   await expectError('/admin/merchants', { token: admin.token, body: { ...adminShopBody, phone: undefined } }, 400, 'invalid_phone');
@@ -248,11 +248,21 @@ try {
     ...adminShopBody, expectedRejectedAt: beforeEdit.rejectedAt, expectedUpdatedAt: beforeEdit.updatedAt,
   } }, 409, 'settings_changed');
   assert.equal((await call('/merchant', { token: adminOwner.token })).merchant.name, latest.merchant.name);
+  await expectError('/merchant/apply', { token: adminOwner.token, body: {
+    ...adminShopBody, licenceExpiresAt: now - day,
+  } }, 400, 'invalid_input');
+  await expectError('/merchant/apply', { token: adminOwner.token, body: {
+    ...adminShopBody, payoutChannel: 'bank_transfer', payoutAccountRef: '   ',
+  } }, 400, 'invalid_input');
   const correction = await call('/merchant/apply', { token: adminOwner.token, body: {
     name: 'Admin Bakery Reapplied', kind: 'bakery', category: 'bakery', city: 'tulkarm', point: correctedPin, phone: shopPhone,
+    payoutChannel: 'bank_transfer', payoutAccountRef: '  PRIVATE-W1B2  ', payoutFrequency: 'monthly', payoutMinAgorot: 150,
     licenceNo: 'REAPPLY', licenceExpiresAt: now + 365 * day,
   } });
   assert.equal(correction.merchant.id, adminCreated.merchant.id);
+  assert.equal(correction.merchant.payoutAccountRef, 'PRIVATE-W1B2');
+  assert.equal(correction.merchant.payoutTermsVersion, 2);
+  assert.equal(correction.merchant.payoutTermsVerifiedAt, null);
   assert.deepEqual(correction.merchant.hours, initialHours, 'an older correction without hours keeps the existing shifts');
   const reapplied = db.prepare('SELECT rejected_at, reject_reason FROM merchants WHERE id = ?').get(adminCreated.merchant.id);
   assert.equal(reapplied.rejected_at, null);
@@ -310,7 +320,8 @@ try {
   const source = readFileSync(join(root, 'src/app/admin/merchants.tsx'), 'utf8');
   assert.match(source, /kindOf\(m\)/);
   assert.doesNotMatch(source, /shopCat_\$\{m\.category\}/);
-  assert.doesNotMatch(source, /bank|iban/i);
+  assert.match(source, /expectedTermsVersion: m.payoutTermsVersion/);
+  assert.doesNotMatch(source, /payoutAccountRef/, 'no account detail in the payout command');
   await call('/admin/merchants', { token: admin.token });
   const before = await listingQueries(admin.token);
   for (let i = 0; i < 45; i++) {

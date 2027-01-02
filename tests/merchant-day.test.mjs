@@ -45,7 +45,7 @@ try {
   const admin = await call('/auth/login', { body: { phone: '0599771100', password: 'secret1' } });
   const owner = await register('0599771101', 'Baker'), shopper = await register('0599771102', 'Shopper');
   const { merchant } = await call('/merchant/apply', { token: owner.token, body: { name: 'Bakery', category: 'bakery', city: 'tulkarm', point: { latitude: 32.312, longitude: 35.029 },
-    phone: '0599771101', licenceNo: 'TL-1', licenceExpiresAt: Date.now() + 365 * 86_400_000 } });
+    phone: '0599771101', licenceNo: 'TL-1', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000 } });
   await call(`/admin/merchants/${merchant.id}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 100, deliveryFeeAgorot: 1000, serviceFeeAgorot: 0, commissionBps: 500 } });
   const bread = await call('/merchant/items', { token: owner.token, body: { section: 'Bread', nameAr: 'خبز', nameEn: 'Bread', priceAgorot: 500 } });
   const save = body => call('/merchant/settings', { token: owner.token, body });

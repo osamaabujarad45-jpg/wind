@@ -141,7 +141,7 @@ try {
     const owner = await call('/auth/register', { body: { phone: '0599660012', name: 'Shop owner', password: 'secret1' } });
     const shopPoint = { latitude: 32.3120, longitude: 35.0290 };
     const { merchant } = await call('/merchant/apply', { token: owner.token, body: { name: 'Ceiling Bakery', category: 'bakery',
-      city: 'tulkarm', point: shopPoint, phone: '0599660012', licenceNo: 'CEILING-04', licenceExpiresAt: Date.now() + 86_400_000 } });
+      city: 'tulkarm', point: shopPoint, phone: '0599660012', licenceNo: 'CEILING-04', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 86_400_000 } });
     await call(`/admin/merchants/${merchant.id}`, { token: admin.token,
       body: { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 0, commissionBps: 500 } });
     const bread = await call('/merchant/items', { token: owner.token,

@@ -22,7 +22,7 @@ try {
   const ready = await call('/ready');
   assert.equal(ready.ok, true);
   assert.equal(ready.backend, 'postgres');
-  assert.equal(ready.schema, 76);
+  assert.equal(ready.schema, 77);
 
   const admin = await call('/auth/register', { body: { phone: '0599640001', name: 'Admin V64', password: 'synthetic-v64-password' } });
   await promote('0599640001');
@@ -47,7 +47,15 @@ try {
      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     customer.user.id, 'PG KDS Bakery', 'bakery', 'ramallah', 31.9038, 35.2034, '0599640002', 'active', 0, 2000, 1000, 200, 1000, 20, 'RAM-64', now + 86_400_000, now, now,
   );
-  assert.equal((await call('/merchant', { token: customer.token })).merchant.busyExtraMinutes, 0);
+  const legacy = (await call('/merchant', { token: customer.token })).merchant;
+  assert.equal(legacy.busyExtraMinutes, 0);
+  assert.equal(legacy.payoutChannel, null);
+  assert.equal(legacy.payoutTermsVersion, 0);
+  const verified = await call(`/admin/merchants/${legacy.id}`, { token: admin.token, body: {
+    verifyPayout: true, expectedTermsVersion: 0, payoutChannel: 'bank_transfer', payoutFrequency: 'monthly',
+    payoutMinAgorot: 1000, payoutAccountRef: 'PG-PRIVATE-ACCOUNT',
+  } });
+  assert.equal(verified.payoutAccountRef, 'PG-PRIVATE-ACCOUNT');
   const day = (await call('/merchant/settings', { token: customer.token, body: { busyExtraMinutes: 20, busyForMinutes: 45, daysOff: ['2027-06-06'] } })).merchant;
   assert.equal(day.busyExtraMinutes, 20);
   assert.deepEqual(day.daysOff, ['2027-06-06']);
@@ -72,7 +80,10 @@ try {
   assert.equal(Number((await persistence.one('SELECT COUNT(*) AS n FROM place_code_shares WHERE owner_user_id = ?', customer.user.id)).n), 0);
   assert.equal(Number((await persistence.one('SELECT COUNT(*) AS n FROM user_pair_blocks WHERE blocker_id = ? OR blocked_id = ?', customer.user.id, customer.user.id)).n), 0);
 
-  assert.deepEqual({ ...await persistence.one('SELECT status, phone, licence_no FROM merchants WHERE owner_user_id = ?', customer.user.id) }, { status: 'paused', phone: null, licence_no: '—' });
+  assert.deepEqual({ ...await persistence.one(`SELECT status, phone, licence_no, payout_channel, payout_account_ref,
+    payout_terms_verified_at, payout_terms_version FROM merchants WHERE owner_user_id = ?`, customer.user.id) },
+  { status: 'paused', phone: null, licence_no: '—', payout_channel: null, payout_account_ref: null,
+    payout_terms_verified_at: null, payout_terms_version: 2 });
 
   // 4. A deleted captain's plate is erased, unless another captain still drives that vehicle.
   const leaving = await call('/auth/register', { body: { phone: '0599640004', name: 'Leaving V64', password: 'synthetic-v64-password', role: 'driver', vehicle: 'car' } });

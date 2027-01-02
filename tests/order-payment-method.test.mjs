@@ -220,7 +220,7 @@ try {
   admin.token = (await call('/auth/login', { body: { phone: '0599761010', password: 'secret1' } })).token;
   const owner = await call('/auth/register', { body: { phone: '0599761011', name: 'Baker', password: 'secret1' } });
   const applied = await call('/merchant/apply', { token: owner.token, body: { name: 'Rail Bakery', category: 'bakery', city: 'tulkarm',
-    point: { latitude: 32.3120, longitude: 35.0290 }, phone: '0599761011', licenceNo: 'PM-1', licenceExpiresAt: Date.now() + 365 * 86_400_000 } });
+    point: { latitude: 32.3120, longitude: 35.0290 }, phone: '0599761011', licenceNo: 'PM-1', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000 } });
   const merchantId = applied.merchant.id;
   await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 1000, deliveryFeeAgorot: 1000,
     serviceFeeAgorot: 0, commissionBps: 1000 } });

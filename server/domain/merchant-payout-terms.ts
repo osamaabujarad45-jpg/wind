@@ -1,0 +1,66 @@
+import type { Row } from '../db/persistence.ts';
+import { parsePayoutTerms, payoutBlocker, type PrivatePayout, type PayoutTerms } from '../../src/merchant-payout-rules.ts';
+import type { ShopDeps } from './shop.ts';
+
+type Context = Pick<ShopDeps, 'db' | 'fail'>;
+
+export function privatePayout(m: Row): PrivatePayout {
+  return {
+    payoutChannel: m.payout_channel ?? null,
+    payoutFrequency: m.payout_frequency ?? null,
+    payoutMinAgorot: m.payout_min_agorot == null ? null : Number(m.payout_min_agorot),
+    payoutAccountRef: m.payout_account_ref ?? null,
+    payoutTermsVerifiedAt: m.payout_terms_verified_at == null ? null : Number(m.payout_terms_verified_at),
+    payoutTermsVersion: Number(m.payout_terms_version),
+  };
+}
+
+function sameTerms(m: Row, terms: PayoutTerms) {
+  const current = privatePayout(m);
+  return current.payoutChannel === terms.payoutChannel && current.payoutFrequency === terms.payoutFrequency
+    && current.payoutMinAgorot === terms.payoutMinAgorot && current.payoutAccountRef === terms.payoutAccountRef;
+}
+
+type Change = { merchant: Row; input: Row; verifiedAt?: number };
+
+// This write shares the application/approval transaction. Never include the account in the settings audit.
+export async function savePayoutTerms({ db, fail }: Context, { merchant, input, verifiedAt }: Change) {
+  const terms = parsePayoutTerms(input) ?? fail(400, 'invalid_input');
+  const changed = !sameTerms(merchant, terms);
+  const bump = changed || (verifiedAt != null && !Number(merchant.payout_terms_version)) ? 1 : 0;
+  const existing = merchant.payout_terms_verified_at == null ? null : Number(merchant.payout_terms_verified_at);
+  const stamp = verifiedAt == null ? null : (!changed && existing) || verifiedAt;
+  await db.run(`UPDATE merchants SET payout_channel = ?, payout_frequency = ?, payout_min_agorot = ?,
+    payout_account_ref = ?, payout_terms_verified_at = ?, payout_terms_version = payout_terms_version + ?
+    WHERE id = ?`, terms.payoutChannel, terms.payoutFrequency, terms.payoutMinAgorot, terms.payoutAccountRef,
+    stamp, bump, merchant.id);
+}
+
+export function hasPayoutInput(body: Row) {
+  return ['payoutChannel', 'payoutFrequency', 'payoutMinAgorot', 'payoutAccountRef'].some(key => key in body);
+}
+
+export async function verifyMerchantTerms(ctx: Context, change: { merchant: Row; body: Row; status: string; now: number }) {
+  const { merchant, body, status, now } = change;
+  const submitted = hasPayoutInput(body);
+  const approving = merchant.status === 'pending' && status === 'active';
+  if (!submitted && !approving) return;
+  if (body.expectedTermsVersion !== undefined && body.expectedTermsVersion !== Number(merchant.payout_terms_version)) {
+    ctx.fail(409, 'terms_stale');
+  }
+  const input = submitted ? body : privatePayout(merchant);
+  if (!parsePayoutTerms(input)) ctx.fail(409, 'terms_missing');
+  await savePayoutTerms(ctx, { merchant, input, verifiedAt: now });
+}
+
+type Check = { merchant: Row; expectedTermsVersion?: number; amountAgorot: number; payableAgorot: number; now: number };
+
+// Called only after locking the merchant. Read the latest payout in a fresh statement after the lock wait.
+export async function confirmedChannel({ db, fail }: Context, check: Check) {
+  const latest = await db.one(`SELECT MAX(created_at) AS paid FROM shop_ledger
+    WHERE book = 'merchant' AND merchant_id = ? AND kind = 'payout'`, check.merchant.id);
+  const merchant = { ...privatePayout(check.merchant), lastPayoutAt: latest?.paid == null ? null : Number(latest.paid) };
+  const blocker = payoutBlocker({ ...check, merchant });
+  if (blocker) fail(409, blocker);
+  return merchant.payoutChannel!;
+}

@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { copy, fill } from '../src/copy.ts';
 import * as model from '../src/model.ts';
+import * as payoutRules from '../src/merchant-payout-rules.ts';
 import * as input from '../src/merchant-input.ts';
 import * as schedule from '../src/merchant-hours-draft.ts';
 import { weekKey } from '../src/merchant-schedule.ts';
@@ -20,12 +21,14 @@ const merchant = {
   hours: originalHours,
   id: 13, name: 'مخبز 12', kind: 'sweets', category: 'bakery', status: 'pending', city: 'tulkarm',
   updatedAt: 123, phone: '0599800007', point: { latitude: 32.312, longitude: 35.029 },
+  payoutChannel: 'bank_transfer', payoutFrequency: 'biweekly', payoutAccountRef: 'QA-PRIVATE', payoutMinAgorot: 125,
   licenceNo: 'QA-44', licenceExpiresAt: Date.UTC(2036, 4, 20), rejectedAt: 122, rejectReason: 'راجع الرخصة 12',
 };
 const moved = { latitude: 32.313, longitude: 35.03 };
 const source = [
   declarations('use-once.ts'),
   declarations('app/merchant/index.tsx'),
+  declarations('merchant-payout-fields.tsx'),
   declarations('merchant-application.tsx'),
   'module.exports = MerchantHome;',
 ].join('\n');
@@ -47,7 +50,7 @@ function ownerScreen(language, shop, profile) {
     return { merchant: { ...shop, rejectedAt: null } };
   };
   script.runInNewContext({
-    module: mod, ...state, ...model, ...input, ...schedule, weekKey, WeekFields: 'WeekFields', CaptainDisclosure: 'CaptainDisclosure', ...inbox, ...kinds, fill, api, ApiError: class extends Error {},
+    module: mod, ...payoutRules, ...state, ...model, ...input, ...schedule, weekKey, WeekFields: 'WeekFields', CaptainDisclosure: 'CaptainDisclosure', ...inbox, ...kinds, fill, api, ApiError: class extends Error {},
     React: { Fragment: 'Fragment', createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }) },
     ...Object.fromEntries(['Screen', 'Header', 'Empty', 'View', 'Field', 'Choices', 'ErrorText', 'Txt',
       'Button', 'KindGrid', 'PinSheet'].map(name => [name, name])),
@@ -92,6 +95,8 @@ for (const language of ['ar', 'en']) {
     const field = key => screen.find('Field', key);
     assert.equal(field('merchantName').value, merchant.name);
     assert.equal(field('merchantLicence').value, merchant.licenceNo);
+    assert.equal(field('payoutAccount').value, 'QA-PRIVATE');
+    assert.equal(field('payoutMinimum').value, '1.25');
     assert.equal(field('merchantExpiry').value, '2036-05-20');
     assert.equal(field('merchantPhone').value, merchant.phone);
     assert.equal(screen.find('KindGrid').value, merchant.kind);
@@ -109,6 +114,7 @@ for (const language of ['ar', 'en']) {
     screen.render();
     assert.equal(screen.requests.length, 1);
     assert.equal(screen.reloads(), 0);
+    assert.equal(field('payoutAccount').value, 'QA-PRIVATE');
     assert.equal(field('merchantLicence').value.trim(), 'QA-45');
     assert.equal(field('merchantExpiry').value, '2037-02-28');
     screen.reconnect();
@@ -122,6 +128,7 @@ for (const language of ['ar', 'en']) {
     assert.deepEqual(JSON.parse(JSON.stringify(screen.requests[1].body)), {
       name: merchant.name, category: merchant.category, kind: merchant.kind, city: merchant.city, point: moved,
       hours: originalHours, expectedHours: originalHours,
+      payoutChannel: 'bank_transfer', payoutFrequency: 'biweekly', payoutAccountRef: 'QA-PRIVATE', payoutMinAgorot: 125,
       phone: merchant.phone, licenceNo: 'QA-45', licenceExpiresAt: Date.UTC(2037, 1, 28), expectedRejectedAt: merchant.rejectedAt, expectedUpdatedAt: merchant.updatedAt,
     });
   });
@@ -268,6 +275,11 @@ for (const language of ['ar', 'en']) {
     assert.deepEqual(schedule.readWeek(editor.days).hours, [], 'no invented opening hours');
     editor.update(schedule.toDays(originalHours));
     screen.render();
+    assert.equal(screen.find('Button', 'adminShopNew').reason, c.merchantPayoutMethod);
+    screen.find('Choices', 'merchantPayoutMethod').onChange('office_cash');
+    screen.find('Choices', 'payoutFrequency').onChange('weekly');
+    enter('payoutMinimum', '١');
+    screen.render();
     const add = screen.find('Button', 'adminShopNew');
     assert.ok(!add.disabled);
     const submitted = add.onPress();
@@ -277,6 +289,8 @@ for (const language of ['ar', 'en']) {
     const { body } = screen.requests[0];
     assert.equal(body.name, merchant.name, 'consecutive edits before render retain the name');
     assert.equal(body.ownerPhone, '0599800005');
+    assert.equal(body.payoutChannel, 'office_cash');
+    assert.equal(body.payoutMinAgorot, 100);
     assert.deepEqual(body.hours, originalHours);
     assert.equal(body.phone, merchant.phone);
     assert.equal(body.licenceExpiresAt, merchant.licenceExpiresAt);

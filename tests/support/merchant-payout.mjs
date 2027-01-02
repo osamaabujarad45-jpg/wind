@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { parsePayoutTerms, payoutBlocker } from '../../src/merchant-payout-rules.ts';
+
+export const bankTerms = {
+  payoutChannel: 'bank_transfer', payoutFrequency: 'weekly', payoutMinAgorot: 100, payoutAccountRef: 'QA-PRIVATE-IBAN',
+};
+const officeTerms = { payoutChannel: 'office_cash', payoutFrequency: 'biweekly', payoutMinAgorot: 150 };
+const week = 7 * 86_400_000;
+
+// The HTTP server runs in this process. Move the clock, never mutate a posted ledger entry.
+export async function payoutWeek(offset, work) {
+  const now = Date.now;
+  try {
+    Date.now = () => now() + offset * week;
+    return await work();
+  } finally { Date.now = now; }
+}
+
+export function noPayoutData(payload) {
+  assert.doesNotMatch(JSON.stringify(payload), /QA-PRIVATE-IBAN|bank_transfer|payout_?(channel|frequency|min|account|terms)|lastPayoutAt/i);
+}
+
+export function checkIntervals() {
+  for (const invalid of [{ payoutMinAgorot: 100.5 }, { payoutMinAgorot: '100' }, { payoutFrequency: 'daily' },
+    { payoutChannel: 'wire' }, { payoutAccountRef: null }, { payoutAccountRef: 'A'.repeat(121) }]) {
+    assert.equal(parsePayoutTerms({ ...bankTerms, ...invalid }), null);
+  }
+  for (const [payoutFrequency, days] of [['weekly', 7], ['biweekly', 14], ['monthly', 30]]) {
+    const merchant = { ...bankTerms, payoutFrequency, payoutTermsVerifiedAt: 1, payoutTermsVersion: 1, lastPayoutAt: 500 };
+    const check = { merchant, amountAgorot: 100, payableAgorot: 100 };
+    const now = 500 + days * 86_400_000;
+    assert.equal(payoutBlocker({ ...check, now: now - 1 }), 'not_due');
+    assert.equal(payoutBlocker({ ...check, now }), null);
+  }
+}
+
+// A separate owner stays within the real application rate limit on both backends.
+export async function checkPayoutApplication({ call, err, admin, point }) {
+  const phone = '0599510097';
+  const { token } = await call('/auth/register', { body: { phone, name: 'Office seller', password: 'secret1' } });
+  const shop = { name: 'Office bakery', kind: 'bakery', city: 'tulkarm', point, phone, licenceNo: 'QA-T',
+    licenceExpiresAt: Date.now() + 365 * 86_400_000 };
+  for (const terms of [{}, { ...bankTerms, payoutAccountRef: '  ' }, { ...officeTerms, payoutMinAgorot: 99 },
+    { ...officeTerms, licenceExpiresAt: Date.now() - 1 }]) {
+    await err('/merchant/apply', { token, body: { ...shop, ...terms } }, 400, 'invalid_input');
+  }
+  const { merchant } = await call('/merchant/apply', { token, body: { ...shop, ...officeTerms } });
+  assert.equal(merchant.payoutChannel, 'office_cash');
+  assert.equal(merchant.payoutAccountRef, null);
+  assert.equal(merchant.payoutFrequency, 'biweekly');
+  assert.equal(merchant.payoutTermsVerifiedAt, null);
+  const path = '/admin/merchants/' + merchant.id;
+  const missing = { token: admin.token, body: { requestId: randomUUID(), amountAgorot: 150, reference: 'UNVERIFIED' } };
+  await err(path + '/payout', missing, 409, 'terms_missing');
+  await err(path, { token: admin.token, body: { status: 'active', ...bankTerms, payoutAccountRef: null } }, 409, 'terms_missing');
+  const approved = await call(path, { token: admin.token, body: { status: 'active' } });
+  assert.equal(approved.payoutTermsVersion, 1);
+  assert.ok(approved.payoutTermsVerifiedAt);
+  await err(path + '/payout', missing, 409, 'terms_missing');
+  await err(path + '/payout', { ...missing, body: { ...missing.body, requestId: randomUUID() } }, 409, 'insufficient_balance');
+  await call(path, { token: admin.token, body: { status: 'paused' } });
+}
+
+export async function checkLegacyTerms({ call, err, admin, db, merchantId }) {
+  const path = '/admin/merchants/' + merchantId;
+  const token = admin.token;
+  await db.atomic({ purpose: 'test' }, () => db.run(`UPDATE merchants SET payout_channel = NULL,
+    payout_frequency = NULL, payout_min_agorot = NULL, payout_account_ref = NULL, payout_terms_verified_at = NULL,
+    payout_terms_version = 0 WHERE id = ?`, merchantId));
+  const legacy = (await call('/admin/merchants', { token })).merchants.find(shop => shop.id === merchantId);
+  assert.equal(legacy.payoutChannel, null);
+  assert.equal(legacy.payoutTermsVersion, 0);
+  const missing = { requestId: randomUUID(), amountAgorot: 100, reference: 'LEGACY-NO-TERMS' };
+  await err(path + '/payout', { token, body: missing }, 409, 'terms_missing');
+  const verify = body => call(path, { token, body: { ...body, verifyPayout: true } });
+  const office = await verify({ ...officeTerms, expectedTermsVersion: 0 });
+  assert.equal(office.payoutTermsVersion, 1);
+  assert.ok(office.payoutTermsVerifiedAt);
+  const verified = await verify({ ...bankTerms, expectedTermsVersion: 1 });
+  assert.equal(verified.payoutTermsVersion, 2);
+  assert.equal(verified.payoutAccountRef, bankTerms.payoutAccountRef);
+  await err(path + '/payout', { token, body: { ...missing, requestId: missing.requestId.toUpperCase() } }, 409, 'terms_missing');
+  const stale = { ...missing, requestId: randomUUID(), expectedTermsVersion: 1 };
+  await err(path + '/payout', { token, body: stale }, 409, 'terms_stale');
+  await err(path + '/payout', { token, body: { ...stale, expectedTermsVersion: 2 } }, 409, 'idempotency_conflict');
+  const belowMin = { ...missing, amountAgorot: 99, requestId: randomUUID() };
+  await err(path + '/payout', { token, body: belowMin }, 409, 'below_minimum');
+  await err(path + '/payout', { token, body: { ...belowMin, requestId: belowMin.requestId.toUpperCase() } }, 409, 'below_minimum');
+  await err(path + '/payout', { token, body: { ...belowMin, amountAgorot: 100 } }, 409, 'idempotency_conflict');
+}

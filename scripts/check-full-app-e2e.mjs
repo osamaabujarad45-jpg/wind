@@ -102,7 +102,7 @@ const driver = await call('/auth/login', { body: { identifier: driverAccount.use
 const merchantAccount = await register('0599100004', 'Full App Merchant');
 const merchantApply = await modeCall('/merchant/apply', { token: merchantAccount.token, revision: 0, body: {
   name: 'Full App Bakery', category: 'bakery', city: 'tulkarm', point, phone: merchantAccount.user.phone,
-  licenceNo: 'E2E-1', licenceExpiresAt: Date.now() + 365 * 86_400_000,
+  licenceNo: 'E2E-1', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000,
 } });
 await call(`/admin/merchants/${merchantApply.merchant.id}`, { token: admin.token, body: { status: 'active' } });
 const merchantMode = await call('/session/mode', { token: merchantAccount.token, body: { mode: 'shop', expectedRevision: 0 } });

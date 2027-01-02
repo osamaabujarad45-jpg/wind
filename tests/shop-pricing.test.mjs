@@ -50,7 +50,7 @@ try {
   const shopPoint = { latitude: 32.3120, longitude: 35.0290 }, home = { latitude: 32.3150, longitude: 35.0250 };
   const { merchant } = await call('/merchant/apply', {
     token: owner.token,
-    body: { name: 'Al-Rayhan Bakery', category: 'bakery', city: 'tulkarm', point: shopPoint, phone: '0599580002', licenceNo: 'TL-55', licenceExpiresAt: Date.now() + 365 * 86_400_000 },
+    body: { name: 'Al-Rayhan Bakery', category: 'bakery', city: 'tulkarm', point: shopPoint, phone: '0599580002', licenceNo: 'TL-55', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000 },
   });
   await call(`/admin/merchants/${merchant.id}`, {
     token: admin.token,

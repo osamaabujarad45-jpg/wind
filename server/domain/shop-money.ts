@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { Row } from '../db/persistence.ts';
 import { moneyDetailKey, validMoneyDetail } from '../../src/shop-money-rules.ts';
+import { confirmedChannel } from './merchant-payout-terms.ts';
 import type { ShopDeps } from './shop.ts';
 
 type Context = Pick<ShopDeps, 'db' | 'fail'>;
-type PayoutExpectation = { actorId: number; merchantId: number; amount: number; reference: string };
+type PayoutExpectation = { merchant: Row; actorId: number; merchantId: number; amount: number; reference: string };
 type ReceiptKey = { targetId: number; requestId: string };
 type MoneyTarget<T> = { kind: 'payout' | 'refund'; actor: { id: number; role: string }; targetId: number; body: Row; confirmSession: () => Promise<void>; lock: () => Promise<T> };
 type Transaction = <T>(work: () => Promise<T>) => Promise<T>;
@@ -56,15 +57,17 @@ function assertReceiptKey(key: ReceiptKey, error: string, fail: ShopDeps['fail']
 
 // An installed client can automatically retry a lost response. These decisions
 // depend on mutable state, so the next attempt must see the original refusal.
-const durableRefusals = new Set(['insufficient_balance', 'fault_required', 'shop_state', 'order_changed',
+const durableRefusals = new Set(['insufficient_balance', 'terms_missing', 'terms_stale', 'below_minimum', 'not_due', 'fault_required', 'shop_state', 'order_changed',
   'refund_already_recorded', 'payout_already_recorded']);
 
 function terminalRefusal(error: unknown): error is Error {
   return error instanceof Error && 'status' in error && error.status === 409 && durableRefusals.has(error.message);
 }
 
-function intentHash({ amountAgorot, reference, reason, expectedRefundAgorot, additionalRefund }: Row) {
+function intentHash({ amountAgorot, reference, reason, expectedRefundAgorot, additionalRefund, expectedTermsVersion }: Row) {
   const fields = [amountAgorot, reference, reason, expectedRefundAgorot, additionalRefund];
+  // Preserve hashes of installed commands that predate versioned payout terms.
+  if (expectedTermsVersion !== undefined) fields.push(expectedTermsVersion);
   return createHash('sha256').update(JSON.stringify(fields)).digest('hex');
 }
 
@@ -157,9 +160,10 @@ async function refundTotal(db: Context['db'], orderId: number) {
 }
 
 async function payoutEntry(db: Context['db'], key: ReceiptKey) {
-  const done = await db.one("SELECT merchant_id AS target, actor_id, amount_agorot, reference AS detail FROM shop_ledger WHERE kind = 'payout' AND LOWER(business_ref) = ? AND merchant_id = ?",
+  const done = await db.one("SELECT merchant_id AS target, actor_id, amount_agorot, payout_channel, reference AS detail FROM shop_ledger WHERE kind = 'payout' AND LOWER(business_ref) = ? AND merchant_id = ?",
     payoutRef(key.requestId), key.targetId);
-  return receiptEntry(done);
+  const base = receiptEntry(done);
+  return base ? { ...base, payoutChannel: done!.payout_channel ?? null, reference: base.detail } : null;
 }
 
 async function refundEntry(db: Context['db'], key: ReceiptKey) {
@@ -202,11 +206,14 @@ export async function recordPayout(ctx: Context, body: Row, payout: PayoutExpect
   await checkDeadline(ctx, body);
   if (!validMoneyDetail(reference, 'payout')) fail(400, 'invalid_input');
   await checkPayoutReference(ctx, payout);
-  if (amount > await payable()) fail(409, 'insufficient_balance');
+  const payableAgorot = await payable();
+  const now = Date.now();
+  const channel = await confirmedChannel(ctx, { merchant: payout.merchant, amountAgorot: amount,
+    expectedTermsVersion: body.expectedTermsVersion, payableAgorot, now });
   const inserted = await db.run(`INSERT INTO shop_ledger
-    (book, merchant_id, kind, amount_agorot, note, reference, actor_id, business_ref, created_at)
-    VALUES ('merchant', ?, 'payout', ?, 'Payout', ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-    merchantId, -amount, reference, actorId, body.requestId === undefined ? ref : `shop-payout-${body.requestId}`, Date.now());
+    (book, merchant_id, kind, amount_agorot, note, reference, payout_channel, actor_id, business_ref, created_at)
+    VALUES ('merchant', ?, 'payout', ?, 'Payout', ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+    merchantId, -amount, reference, channel, actorId, body.requestId === undefined ? ref : `shop-payout-${body.requestId}`, now);
   if (!inserted.changes) fail(409, 'idempotency_conflict');
   return true;
 }

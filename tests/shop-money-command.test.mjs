@@ -359,3 +359,29 @@ test('historical marks between a base letter and accent do not create a differen
   assert.equal(moneyDetailKey('Cafe\u200B\u0301-17'), moneyDetailKey('Café-17'));
   assert.equal(moneyDetailKey('\u0627\u200F\u0654كياس تالفة'), moneyDetailKey('أكياس تالفة'));
 });
+
+test('versioned payouts require verified channel and reference in receipts and release terminal payout refusals', async () => {
+  const versioned = { ...payout, expectedTermsVersion: 2 };
+  for (const code of ['terms_missing', 'terms_stale', 'below_minimum', 'not_due']) {
+    const store = deviceStore();
+    const res = await sendShopMoney(client(store, async () => { throw failure(code, 409); }), actor, versioned);
+    assert.equal(res.state, 'refused');
+    assert.equal(res.error.message, code);
+    assert.deepEqual(await pendingShopMoney(store, actor, 'payout'), []);
+  }
+  const channelEntry = (extra = {}) => ({ ...entryFor(versioned), payoutChannel: 'bank_transfer', reference: versioned.detail, ...extra });
+  for (const bad of [{ payoutChannel: undefined }, { payoutChannel: 'wire' }, { reference: 'OTHER' }]) {
+    const store = deviceStore();
+    const res = await sendShopMoney(client(store, async (_, body) => lookup({ ...versioned, requestId: body.moneyRequestId }, channelEntry(bad), Date.now())), actor, versioned);
+    assert.equal(res.state, 'pending');
+    assert.equal(res.error.message, 'invalid_response');
+  }
+  const store = deviceStore();
+  const ok = await sendShopMoney(client(store, async (_, body) => {
+    assert.equal(body.expectedTermsVersion, 2);
+    return lookup({ ...versioned, requestId: body.moneyRequestId }, channelEntry(), Date.now());
+  }), actor, versioned);
+  assert.equal(ok.state, 'recorded');
+  assert.equal(ok.payoutChannel, 'bank_transfer');
+  assert.equal(ok.reference, versioned.detail);
+});

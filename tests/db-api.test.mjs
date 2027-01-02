@@ -137,7 +137,9 @@ try {
   await setup.run('INSERT INTO schema_migrations VALUES(75, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'promo scope migration 76 is required');
   await setup.run('INSERT INTO schema_migrations VALUES(76, 0)');
-  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 76 });
+  assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'merchant payout migration 77 is required');
+  await setup.run('INSERT INTO schema_migrations VALUES(77, 0)');
+  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 77 });
   await setup.run('DELETE FROM schema_migrations WHERE version=19');
   await setup.run('INSERT INTO schema_migrations VALUES(24, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' });

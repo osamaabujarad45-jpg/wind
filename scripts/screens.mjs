@@ -239,7 +239,7 @@ await call(`/admin/users/${shopCaptain.user.id}/approve`, boss.token, {});
 const heldCaptain = await register('0599000036', 'سائق النقد المعلّق', { role: 'driver', vehicle: 'car' });
 await call(`/admin/users/${heldCaptain.user.id}/approve`, boss.token, {});
 const bakery = (await call('/merchant/apply', baker.token, { name: 'مخبز الريحان', kind: 'bakery', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3120, longitude: 35.0290 },
-  phone: '0599000010', licenceNo: 'TK-2291', licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
+  phone: '0599000010', licenceNo: 'TK-2291', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
 await call(`/admin/merchants/${bakery.id}`, boss.token, { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 });
 const shopItem = (section, nameAr, nameEn, priceAgorot, byWeight = false, variantGroups) => call('/merchant/items', baker.token, { section, nameAr, nameEn, priceAgorot, byWeight, ...variantGroups && { variantGroups } });
 const kaak = await shopItem('مخبوزات', 'كعك بالسمسم', 'Sesame kaak', 300);
@@ -357,15 +357,15 @@ const everyDay = (open, close) => [0, 1, 2, 3, 4, 5, 6].map(weekday => ({ weekda
 await call('/merchant/settings', baker.token, { hours: everyDay(0, 1440) });
 const sweets = await register('0599000021', 'حلويات السلطان');
 const sweetShop = (await call('/merchant/apply', sweets.token, { name: 'حلويات السلطان', kind: 'sweets', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3100, longitude: 35.0300 },
-  phone: '0599000021', licenceNo: 'TK-3310', licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
+  phone: '0599000021', licenceNo: 'TK-3310', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
 await call(`/admin/merchants/${sweetShop.id}`, boss.token, { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 });
 const pendingBaker = await register('0599000031', 'خباز جاهز');
 const pendingShop = (await call('/merchant/apply', pendingBaker.token, { name: 'خباز جاهز', kind: 'bakery', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3130, longitude: 35.0280 },
-  phone: '0599000031', licenceNo: 'TK-4411', licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
+  phone: '0599000031', licenceNo: 'TK-4411', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
 await call(`/admin/merchants/${pendingShop.id}`, boss.token, { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 });
 const rejectedBaker = await register('0599000032', 'خباز مرفوض');
 const rejectedShop = (await call('/merchant/apply', rejectedBaker.token, { name: 'خباز مرفوض', kind: 'bakery', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3140, longitude: 35.0270 },
-  phone: '0599000032', licenceNo: 'TK-5511', licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
+  phone: '0599000032', licenceNo: 'TK-5511', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
 db.prepare('UPDATE merchants SET rejected_at = ?, reject_reason = ? WHERE id = ?').run(Date.now() - 3_600_000, 'يرجى تجديد رخصة المهن وإعادة الإرسال', rejectedShop.id);
 const hebron = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Hebron', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(Date.now()).map(x => [x.type, x.value]));
 const nowMinute = Number(hebron.hour) * 60 + Number(hebron.minute), opensAt = Math.ceil((nowMinute + 120) / 30) * 30 % 1440;

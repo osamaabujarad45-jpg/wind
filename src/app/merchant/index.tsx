@@ -333,7 +333,7 @@ function ApplicationHeader({ shop }: { shop: Merchant | null }) {
 }
 
 function applicationRevision(shop: Merchant | null) {
-  return shop ? [shop.id, shop.updatedAt, weekKey(shop.hours)].join('/') : 'new';
+  return shop ? [shop.id, shop.updatedAt, shop.payoutTermsVersion, weekKey(shop.hours)].join('/') : 'new';
 }
 
 /** A refocus can fetch a newer address or week. Keep an older draft paired with its original. */

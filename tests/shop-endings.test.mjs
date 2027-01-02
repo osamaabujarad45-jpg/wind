@@ -209,13 +209,25 @@ try {
   }
   const settled = new Map(), paidOut = new Map();
   let payoutSeq = 0;
-  /** A shop is never paid with cash a captain still holds, and never less than what is ready for it. */
+  function blockedPayment(shop, amount) {
+    if (amount < 100) return 'below_minimum';
+    if (paidOut.has(shop.id)) return 'not_due';
+  }
+  /** A shop can only claim cleared cash, at most once during this week's journeys. */
   async function payShop(shop) {
     const { balanceAgorot, payableAgorot } = await call('/merchant/statement', shop.owner);
     assert.ok(payableAgorot >= 0 && payableAgorot <= Math.max(0, balanceAgorot));
-    await call(`/admin/merchants/${shop.id}/payout`, admin, { amountAgorot: payableAgorot + 1, reference: `BANK-${payoutSeq + 1}`, requestId: randomUUID() }, { expect: 409, error: 'insufficient_balance' });
+    await call(`/admin/merchants/${shop.id}/payout`, admin, { amountAgorot: Math.max(100, payableAgorot + 1), expectedTermsVersion: 1, reference: `BANK-${payoutSeq + 1}`, requestId: randomUUID() }, { expect: 409, error: 'insufficient_balance' });
     if (!payableAgorot) return;
-    await call(`/admin/merchants/${shop.id}/payout`, admin, { amountAgorot: payableAgorot, reference: `BANK-${++payoutSeq}`, requestId: randomUUID() });
+    const payment = { amountAgorot: payableAgorot, expectedTermsVersion: 1, reference: `BANK-${++payoutSeq}`, requestId: randomUUID() };
+    const path = `/admin/merchants/${shop.id}/payout`;
+    const error = blockedPayment(shop, payableAgorot);
+    if (error) {
+      await call(path, admin, payment, { expect: 409, error });
+      return;
+    }
+    const receipt = await call(path, admin, payment);
+    assert.equal(receipt.entries[0].payoutChannel, 'office_cash');
     paidOut.set(shop.id, (paidOut.get(shop.id) ?? 0) + payableAgorot);
   }
 

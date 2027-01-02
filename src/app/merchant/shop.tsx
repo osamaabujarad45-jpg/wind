@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { api, useApi } from '../../api';
 import { MerchantDaysOff, MerchantHours, MerchantPrep, MerchantControls, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
+import { PayoutSummary } from '../../merchant-payout-fields';
 import { MerchantInsights } from '../../merchant-insights';
 import { isolate, ltr, type Merchant } from '../../model';
 import { PhotoField } from '../../photo-field';
@@ -58,7 +59,7 @@ export default function ShopSettings() {
           <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}><ShopCover merchant={{ ...merchant, cover: undefined, open: true }} height={168} /></View>
         </PhotoField></View>
       </PlateRow>
-      <PlateRow pad><Txt variant="label">{c.merchantPayoutMethod}</Txt><Txt variant="caption">{c.merchantPayoutOffice}</Txt></PlateRow>
+      <PlateRow pad><Txt variant="label">{c.merchantPayoutMethod}</Txt><PayoutSummary merchant={merchant} /></PlateRow>
     </Plate>
     <MerchantTerms merchant={merchant} />
     {merchant.status !== 'pending' && <Plate><MerchantStatement {...statement} /></Plate>}

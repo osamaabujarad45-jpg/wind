@@ -87,7 +87,7 @@ async function correctShopApplication({ admin, phone, merchant, item, captain })
   assert.equal(current.rejectReason, 'Correct the shop entrance');
   assert.equal(current.rejectedAt, rejected.merchant.rejectedAt);
   const patch = { name: current.name, kind: current.kind, city: current.city, point: { latitude: 32.3124, longitude: 35.0293 },
-    phone: '0599691077', licenceNo: 'QA-44', licenceExpiresAt: current.licenceExpiresAt, expectedRejectedAt: current.rejectedAt };
+    phone: '0599691077', licenceNo: 'QA-44', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: current.licenceExpiresAt, expectedRejectedAt: current.rejectedAt };
   await call('/merchant/apply', captain.token, patch, captain.accountProfile.revision, 403, 'forbidden');
   await call('/merchant/apply', phone, patch, 0, 409, 'mode_changed');
   const revised = await call('/merchant/apply', phone, patch, 1);
@@ -221,7 +221,7 @@ try {
   // The same person owns a shop and drives one car, with an independent Personal view on the second phone.
   const shopPoint = { latitude: 32.312, longitude: 35.029 };
   const { merchant } = await call('/merchant/apply', phone, { name: 'QA Bakery', category: 'bakery', city: 'tulkarm', point: shopPoint,
-    phone: '0599691032', licenceNo: 'QA-42', licenceExpiresAt: Date.now() + 7 * 86_400_000 }, 0);
+    phone: '0599691032', licenceNo: 'QA-42', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 7 * 86_400_000 }, 0);
   const shopProfile = await switchTo(phone, 'shop', 0);
   assert.equal(shopProfile.shop.id, merchant.id);
   await call('/orders', phone, undefined, undefined, 403, 'forbidden');
@@ -475,7 +475,7 @@ try {
 
   const restaurant = (await register(6)).token;
   const opened = await call('/merchant/apply', restaurant, { name: 'QA Restaurant', category: 'restaurant', city: 'tulkarm',
-    point: shopPoint, phone: '0599691036', licenceNo: 'QA-R6', licenceExpiresAt: Date.now() + 7 * 86_400_000 }, 0);
+    point: shopPoint, phone: '0599691036', licenceNo: 'QA-R6', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 7 * 86_400_000 }, 0);
   const restaurantMode = await switchTo(restaurant, 'shop', 0);
   const meal = await call('/merchant/items', restaurant, { ...itemDraft, nameAr: 'وجبة', nameEn: 'Lunch', requestId: randomUUID() }, restaurantMode.revision);
   await call(`/admin/merchants/${opened.merchant.id}`, admin, { status: 'active' });

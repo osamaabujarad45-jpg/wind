@@ -538,7 +538,10 @@ async function scrubMerchantOwnership(scope: UserScope): Promise<void> {
   if (!(await shopTables(scope.db))) return;
   await deleteShopMedia(scope.db, scope.userId);
   await scope.db.run(
-    "UPDATE merchants SET status = 'paused', phone = NULL, licence_no = '—', updated_at = ? WHERE owner_user_id = ?",
+    `UPDATE merchants SET status = 'paused', phone = NULL, licence_no = '—', updated_at = ?,
+      payout_channel = NULL, payout_frequency = NULL, payout_min_agorot = NULL, payout_account_ref = NULL,
+      payout_terms_verified_at = NULL, payout_terms_version = payout_terms_version + CASE WHEN payout_channel IS NULL THEN 0 ELSE 1 END
+      WHERE owner_user_id = ?`,
     Date.now(), scope.userId,
   );
   await scope.db.run(
