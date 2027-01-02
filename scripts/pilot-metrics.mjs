@@ -4,19 +4,43 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { collectPilotMetrics } from '../server/domain/pilot-metrics.ts';
 
-export function parseArgs(argv) {
-  const out = { db: process.env.DB_PATH || 'wind.db', from: Date.now() - 86_400_000, to: Date.now(), json: false };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i], next = argv[i + 1];
-    if (arg === '--json') { out.json = true; continue; }
-    if ((arg === '--db' || arg === '--from' || arg === '--to') && next !== undefined) {
-      if (arg === '--db') out.db = next;
-      else { if (!/^\d+$/.test(next.trim())) throw new Error(`${arg} must be a non-empty epoch ms integer`); out[arg.slice(2)] = Number(next); }
-      i++; continue;
-    }
+const DAY_MS = 86_400_000;
+const MAX_WINDOW_MS = 90 * DAY_MS;
+const VALUE_FLAGS = new Set(['--db', '--from', '--to']);
+
+function parseEpochMsOption({ flag, value }) {
+  if (!/^\d+$/.test(value.trim())) throw new Error(`${flag} must be a non-empty epoch ms integer`);
+  return Number(value);
+}
+
+function assertValidWindow({ from, to }) {
+  const safeBounds = Number.isSafeInteger(from) && Number.isSafeInteger(to);
+  const validRange = to > from && to - from <= MAX_WINDOW_MS;
+  if (!safeBounds || !validRange) {
+    throw new Error('--from and --to must be valid epoch ms with --to > --from and a maximum 90-day window');
+  }
+}
+
+function consumeArgument({ out, argv, index }) {
+  const arg = argv[index];
+  if (arg === '--json') {
+    out.json = true;
+    return index + 1;
+  }
+  const next = argv[index + 1];
+  if (!VALUE_FLAGS.has(arg) || next === undefined) {
     throw new Error(`Unknown or incomplete argument: ${arg}`);
   }
-  if (!Number.isSafeInteger(out.from) || !Number.isSafeInteger(out.to) || out.to <= out.from || out.to - out.from > 90 * 86_400_000) throw new Error('--from and --to must be valid epoch ms with --to > --from and a maximum 90-day window');
+  out[arg.slice(2)] = arg === '--db' ? next : parseEpochMsOption({ flag: arg, value: next });
+  return index + 2;
+}
+
+export function parseArgs(argv) {
+  const out = { db: process.env.DB_PATH || 'wind.db', from: Date.now() - DAY_MS, to: Date.now(), json: false };
+  for (let i = 0; i < argv.length;) {
+    i = consumeArgument({ out, argv, index: i });
+  }
+  assertValidWindow(out);
   return out;
 }
 
