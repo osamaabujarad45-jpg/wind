@@ -258,11 +258,17 @@ try {
       assert.equal((await f.other('/admin/merchants?status=rejected', { token, expect: 403 })).error, 'forbidden', 'finance /admin/merchants?status=rejected');
       for (const [label, targetId] of [['pending', merchant.id], ['rejected', rejectedMerchant.id]]) {
         const before = await f.db.one('SELECT payout_terms_verified_at, payout_channel, payout_terms_version, updated_at FROM merchants WHERE id=?', targetId);
-        for (const guard of [{ expectedTermsVersion: Number(before.payout_terms_version) }, { expectedUpdatedAt: Number(before.updated_at) }]) {
+        const guards = [
+          { expectedTermsVersion: Number(before.payout_terms_version) },
+          { expectedUpdatedAt: Number(before.updated_at) },
+          {},
+          { expectedUpdatedAt: 'invalid' },
+        ];
+        for (const guard of guards) {
           const refused = await post(f.b.base, `/admin/merchants/${targetId}`, owner, {
             verifyPayout: true, ...guard, payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100,
           });
-          assert.deepEqual([refused.status, refused.data], [403, { error: 'forbidden' }], `finance verifyPayout blocked on ${label} merchant`);
+          assert.deepEqual([refused.status, refused.data], [403, { error: 'forbidden' }], `finance verifyPayout blocked on ${label} merchant (${JSON.stringify(guard)})`);
         }
         const after = await f.db.one('SELECT payout_terms_verified_at, payout_channel, payout_terms_version, updated_at FROM merchants WHERE id=?', targetId);
         assert.deepEqual(after, before, `finance verifyPayout leaves ${label} onboarding merchant unchanged`);

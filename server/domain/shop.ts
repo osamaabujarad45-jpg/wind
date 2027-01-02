@@ -2208,7 +2208,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const staff = await staffActor(db, user as never, true);
     needStaff(staff, fail, ...(body.verifyPayout === true ? ['finance'] : []));
     const m = await db.one(`SELECT * FROM merchants WHERE id = ?${forUpdate}`, Number(params[0])) ?? fail(404, 'not_found');
-    assertPayoutVerifyScope(body.verifyPayout, staffRoleOf(staff), m.status, fail);
+    assertPayoutVerifyScope({ body, role: staffRoleOf(staff), status: m.status }, fail);
     if (await db.one("SELECT 1 FROM users WHERE id = ? AND phone LIKE 'deleted-%'", m.owner_user_id)) fail(404, 'not_found'); // nobody is left to run it
     checkShopVersion(m, body);
     const now = Math.max(Date.now(), Number(m.updated_at) + 1);

@@ -4932,17 +4932,12 @@ const adminReadScope = (path: string, query: URLSearchParams) => {
   return adminReadDuties.has(path) ? adminReadDuties.get(path) : adminReadPatterns.find(([pattern]) => pattern.test(path))?.[1];
 };
 
-function hasMerchantVersionGuard(body: Row, verifyPayout: boolean) {
-  if (Number.isSafeInteger(body.expectedUpdatedAt)) return true;
-  return verifyPayout && body.expectedTermsVersion !== undefined;
-}
-
 async function invokeShopAdminWrite(path: string, ctx: Parameters<Handler>[0], handler: Handler) {
   const verifyPayout = /^\/api\/admin\/merchants\/\d+$/.test(path) && ctx.body?.verifyPayout === true;
   return writeTransaction(async () => {
     needStaff(await staffActor(persistence, ctx.user, true), fail, ...(verifyPayout ? ['finance'] : []));
     if (path === '/api/admin/shop/towns') await checkShopTownEdit(ctx.body);
-    else if (!hasMerchantVersionGuard(ctx.body, verifyPayout)) fail(409, 'settings_changed');
+    else if (!verifyPayout && !Number.isSafeInteger(ctx.body?.expectedUpdatedAt)) fail(409, 'settings_changed');
     return handler(ctx);
   });
 }

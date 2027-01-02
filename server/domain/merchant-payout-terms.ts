@@ -65,9 +65,14 @@ export function hasPayoutInput(body: Row) {
   return ['payoutChannel', 'payoutFrequency', 'payoutMinAgorot', 'payoutAccountRef'].some(key => key in body);
 }
 
-export function assertPayoutVerifyScope(verifyPayout: unknown, role: string | null, status: unknown, fail: ShopDeps['fail']) {
-  if (verifyPayout !== true || role === 'platform_admin') return;
-  if (!['active', 'paused'].includes(String(status))) fail(403, 'forbidden');
+function assertVerifyPayoutGuard(body: Row, fail: ShopDeps['fail']) {
+  if (!Number.isSafeInteger(body.expectedUpdatedAt) && body.expectedTermsVersion === undefined) fail(409, 'settings_changed');
+}
+
+export function assertPayoutVerifyScope({ body, role, status }: { body: Row; role: string | null; status: unknown }, fail: ShopDeps['fail']) {
+  if (body.verifyPayout !== true) return;
+  if (role !== 'platform_admin' && !['active', 'paused'].includes(String(status))) fail(403, 'forbidden');
+  assertVerifyPayoutGuard(body, fail);
 }
 
 export function parseExpectedTermsVersion(value: unknown, fail: ShopDeps['fail']): number | undefined {
