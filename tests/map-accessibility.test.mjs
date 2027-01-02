@@ -13,10 +13,12 @@ assert.match(boundary, /<Pressable[^>]*accessibilityLabel=\{aloud\(c\.retry\)\}/
 assert.match(boundary, /<Text accessible[\s\S]*>\s*\{c\.mapLoadFailed\}\s*<\/Text>/,
   'the provider fallback keeps the localized failure visible beside Retry');
 
-assert.match(scene, /accessibilityRole="progressbar" accessibilityLiveRegion="polite" accessibilityLabel=\{aloud\(c\.loadingState\)\}/,
-  'the map loading cover announces the localized loading state');
+assert.match(scene, /function renderLoadingOverlay\([^)]*\)\s*\{[\s\S]*?accessibilityRole="progressbar" accessibilityLiveRegion="polite" accessibilityLabel=\{label\}/,
+  'the map loading overlay announces its provided label');
 assert.match(scene, /<ActivityIndicator[^>]*accessibilityElementsHidden[^>]*importantForAccessibility="no-hide-descendants"[^>]*aria-hidden/,
   'the loading spinner remains decorative');
+assert.match(scene, /drawn !== run && renderLoadingOverlay\(ground, palette\.forest, aloud\(c\.loadingState\), styles\)/,
+  'SceneMapView passes the localized loading state to renderLoadingOverlay');
 
 // Exercise the map host at a small portrait size as a user moves a stop near the sheet.
 const host = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');

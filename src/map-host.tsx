@@ -4,7 +4,7 @@
 // the screen's own ground is transparent so the page shows through. Every other screen is opaque and covers the host.
 import { useEffect, useState, type ReactNode } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import { registerMapHost, type MapHost } from './map-host-state';
+import { registerMapHost, unregisterMapHost, type MapHost } from './map-host-state';
 import { SceneMapView, type SceneMapProps } from './scene-map';
 import { useTheme } from './theme-context';
 
@@ -155,8 +155,9 @@ export function MapHostProvider({ children, enabled = mapHostSupported() }: { ch
   // reaches it only while the map is live for it (not behind a full-screen panel).
   const [forward] = useState(() => createHostForwarder(store));
   // Registered while rendering, before the screens below run their effects (children's effects run first).
-  registerMapHost(enabled ? store.host : null);
-  useEffect(() => () => { registerMapHost(null); store.stop(); }, [store]);
+  if (enabled) registerMapHost(store.host);
+  else unregisterMapHost(store.host);
+  useEffect(() => () => { unregisterMapHost(store.host); store.stop(); }, [store]);
   // A screen that takes a page which is already drawn is told so at once: its pin and buttons wait on onReady.
   const id = claim?.id;
   useEffect(() => { notifyClaimStatus(store, id); }, [id, store]);

@@ -31,6 +31,8 @@ export function changedFields(next: Record<string, unknown>, crossed: Record<str
   return { changed, seen };
 }
 
+const payloadEncoder = typeof TextEncoder === 'function' ? new TextEncoder() : { encode: String };
+
 /** Sends `update` across the bridge when it changes and reads what the page says. A user's own map movement is never
  * echoed back as a camera command, and the page's old viewport is ignored while a fresh centre is crossing the bridge. */
 export function useMapBridge(update: object | undefined, inject: (json: string) => void, events: MapEvents) {
@@ -133,7 +135,7 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
     // A camera command carries its zoom, so the page centres and zooms in one move.
     const message = echo ? changed : { ...changed, center, ...(Number.isFinite(parsed.zoom) && { zoom: parsed.zoom }) };
     if (!Object.keys(message).length) return;
-    const payload = JSON.stringify(message); try { clientDiagnostics.incrementCounter('map_bridge_bytes_total', payload.length); clientDiagnostics.incrementCounter('map_bridge_messages_total'); } catch {} send.current(payload);
+    const payload = JSON.stringify(message); try { clientDiagnostics.incrementCounter('map_bridge_bytes_total', payloadEncoder.encode(payload).length); clientDiagnostics.incrementCounter('map_bridge_messages_total'); } catch {} send.current(payload);
   }, [state, update, boot]);
   const receive = (data: unknown) => {
     if (terminal.current || typeof data !== 'string') return;

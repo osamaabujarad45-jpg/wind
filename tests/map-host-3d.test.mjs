@@ -226,6 +226,24 @@ function load(file, modules, extra = {}) {
   assert.equal(tree.props.children[0].props.pointerEvents, 'box-none', 'a returning screen gets the live page back, no reboot');
   h.unmount();
   assert.equal(state.currentMapHost(), null, 'unmounting the provider unregisters it');
+
+  // Keyed replacement / account switch: host B registers before host A's cleanup runs.
+  const hA = hooks(), hB = hooks(), raceState = load('map-host-state.ts', {});
+  const makeHost = h => load('map-host.tsx', {
+    react: h.react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
+    'react-native': { Platform: { OS: 'android' }, StyleSheet: { create: s => s, absoluteFill: { position: 'absolute' } }, View: 'View' },
+    './map-host-state': raceState, './scene-map': { SceneMapView: 'SceneMapView' }, ...themeModules('./'),
+  });
+  const hostA = makeHost(hA), hostB = makeHost(hB);
+  hA.run(() => hostA.MapHostProvider({ children: 'A', enabled: true }));
+  const registeredA = raceState.currentMapHost();
+  hB.run(() => hostB.MapHostProvider({ children: 'B', enabled: true }));
+  const registeredB = raceState.currentMapHost();
+  assert.notEqual(registeredA, registeredB, 'account switch mounts a distinct host instance');
+  hA.unmount();
+  assert.equal(raceState.currentMapHost(), registeredB, 'old provider cleanup never clears the newly registered host');
+  hB.unmount();
+  assert.equal(raceState.currentMapHost(), null, 'unmounting the active host clears registration');
 }
 
 // 3a. The host is enabled on Android: the stack wrapper and map screens now pass empty-area touches through (A53).
@@ -251,7 +269,7 @@ function load(file, modules, extra = {}) {
   assert.match(boundary, /<Map key=\{`\$\{stops\}\$\{attemptKey\}`\}/);
   for (const file of ['../src/app/(customer)/index.tsx', '../src/app/book.tsx']) assert.match(read(file), /<SceneMap fill shared/, `${file} draws on the shared host`);
   assert.match(read('../src/app/order/[id].tsx'), /<RouteMap fill shared tilt/, 'a live order draws on the shared host');
-  assert.match(read('../src/app/_layout.tsx'), /<MapHostProvider><Stack/, 'the host sits under the stack');
+  assert.match(read('../src/app/_layout.tsx'), /<MapHostProvider key=\{mapHostKey\}><Stack/, 'the keyed host sits under the stack');
   const home = read('../src/app/(customer)/index.tsx');
   assert.match(home, /sceneHeight=\{sceneHeight\}[\s\S]*?bottom: peek,/, 'Home supplies its scene height and unmodified peek to the shared host');
   const map = read('../public/map.html');

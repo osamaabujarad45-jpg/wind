@@ -166,9 +166,9 @@ const trimTrailingSpace = (value: unknown) => ['case', ['>', ['length', value], 
 export const firstSemicolonPart = (expr: unknown) => ['let', 's', ['to-string', expr],
   ['let', 'i', ['index-of', ';', ['var', 's']], ['let', 'part', ['case', ['>=', ['var', 'i'], 0], ['slice', ['var', 's'], 0, ['var', 'i']], ['var', 's']], trimTrailingSpace(['var', 'part'])]]];
 const first = (field: string) => ['case', ['has', field], firstSemicolonPart(['get', field]), ['get', '__wind_missing_name']];
-const localName = ['let', 'n', first('name'),
+const localName = ['let', 'n', firstSemicolonPart(['get', 'name']),
   ['case', hasLetter(HEBREW_LETTERS), '', ['var', 'n']]];
-const arabicName = ['let', 'n', first('name'),
+const arabicName = ['let', 'n', firstSemicolonPart(['get', 'name']),
   ['case', hasLetter(HEBREW_LETTERS), '', hasLetter(ARABIC_LETTERS), ['var', 'n'], '']];
 export const labelField = (language: 'ar' | 'en') => language === 'ar'
   ? ['coalesce', first('name:ar'), arabicName]

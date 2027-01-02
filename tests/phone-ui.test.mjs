@@ -110,11 +110,13 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   const map = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');
   assert.match(map, /document\.documentElement\.lang = config\.language === 'ar' \? 'ar' : 'en'/);
   const scene = readFileSync(new URL('../src/scene-map.tsx', import.meta.url), 'utf8');
-  const config = scene.slice(scene.indexOf('const config = {'), scene.indexOf('const update ='));
-  assert.match(config, /(?:\{|,)\s*language\s*,/, 'the map page receives the selected language');
+  const configBuilder = scene.slice(scene.indexOf('function buildMapConfig('), scene.indexOf('function buildRouteStops('));
+  const updateBuilder = scene.slice(scene.indexOf('function buildMapUpdate('), scene.indexOf('function renderLoadingOverlay('));
+  assert.match(configBuilder, /\blanguage:\s*meta\.language\s*,/, 'the map page receives the selected language');
+  assert.match(scene, /buildMapConfig\(props,\s*\{[^}]*\blanguage\b[^}]*\}\)/, 'SceneMapView passes the selected language into buildMapConfig');
   assert.match(scene, /const run = `\$\{language\}:\$\{attempt\}`/); // a language change or Retry boots the page again
   assert.doesNotMatch(scene.slice(scene.indexOf('const run ='), scene.indexOf('\n', scene.indexOf('const run ='))), /night/, 'a theme change restyles the running page, never reboots it');
-  assert.match(scene, /theme: night \? 'night' as const : 'day' as const/, 'the theme travels in the live update');
+  assert.match(updateBuilder, /theme:\s*meta\.night \? 'night' as const : 'day' as const/, 'the theme travels in the live update');
 }
 for (const [input, expected] of [
   ['٠١٢٣٤٥', '012345'], ['٦٧٨٩', '6789'], ['۰۱۲۳۴۵', '012345'], ['۶۷۸۹', '6789'],

@@ -13,17 +13,17 @@ let session = { ready: true, offline: true, me: null, onboarded: true, refresh()
 const ui = { Button: 'Button', Card: 'Card', Empty: 'Empty', ErrorText: 'ErrorText', IconButton: 'IconButton', ListGroup: 'ListGroup', ListRow: 'ListRow', Loading: 'Loading', Row: 'Row', Txt: 'Txt', fill: copy.fill,
   useCopy: () => ({ c: copy.copy[language], err: String, language, rtl: language === 'ar', openLink() {} }) };
 const modules = {
-  react: { useState: initial => [initial, () => {}], useSyncExternalStore: () => mustUpdate, useMemo: fn => fn(), useEffect: effect => effect() }, 'react/jsx-runtime': { Fragment: Symbol('fragment'), jsx: (type, props, key) => ({ type, props, key }), jsxs: (type, props, key) => ({ type, props, key }) },
+  react: { useState: initial => [initial, () => {}], useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(), useMemo: fn => fn(), useEffect: effect => effect() }, 'react/jsx-runtime': { Fragment: Symbol('fragment'), jsx: (type, props, key) => ({ type, props, key }), jsxs: (type, props, key) => ({ type, props, key }) },
   'react-native': { View: 'View', ScrollView: 'ScrollView', Platform: { OS: 'android' }, StyleSheet: { create: x => x, absoluteFill: {} } },
   'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
   'expo-router': { Stack: { Protected: 'Protected', Screen: 'Route' }, ThemeProvider: 'NavigationTheme', DefaultTheme: { colors: {} }, DarkTheme: { colors: {} }, useRootNavigationState: () => ({ key: 'test-root' }) },
   'expo-status-bar': {}, 'expo-splash-screen': { preventAutoHideAsync() {} }, 'expo-font': { loadAsync: async () => {} },
-  '../motion': {}, '../intro': {}, '../announcements': { AnnouncementRegion: 'AnnouncementRegion' }, '../use-deferred-component': {}, '../profile-dock': { ProfileDock: 'ProfileDock' }, '../crash-guard': { CrashGuard: 'CrashGuard' }, '../session': { useSession: () => session },
+  '../motion': {}, '../intro': {}, '../announcements': { AnnouncementRegion: 'AnnouncementRegion' }, '../use-deferred-component': { useDeferredComponent: () => ({ Component: null, status: { failed: false, error: undefined, onRetry() {} } }) }, '../profile-dock': { ProfileDock: 'ProfileDock' }, '../crash-guard': { CrashGuard: 'CrashGuard' }, '../session': { useSession: () => session },
   '../api': { api: (...args) => mockApi(...args), get API_URL() { return apiUrls.API_URL; }, get SUPPORT_URL() { return apiUrls.SUPPORT_URL; }, get UPDATE_URL() { return apiUrls.UPDATE_URL; }, privacyUrl: lang => `https://test.invalid/privacy${lang === 'ar' ? '#ar' : ''}` },
-  '../api-client': { apiSessionRevision: () => 1 },
+  '../api-client': { apiSessionRevision: () => 1, clientUpdateRequired: () => mustUpdate, subscribeClientUpdate: () => () => {} },
   '../native-push': { syncNativePushNavigation: ready => { navigationReady = ready; } },
   '../release-reload': { watchForRelease: () => () => {} },
-  '../map-host': { MapHostProvider: 'MapHostProvider', mapHostSupported: () => false },
+  '../map-host': { MapHostProvider: 'MapHostProvider', mapHostSupported: () => false, mapSceneStyle: { backgroundColor: 'transparent', pointerEvents: 'box-none' } },
   '../model': model, '../parts': { useFormat: () => ({ time: () => 'saved-time', stamp: () => 'saved-stamp' }) }, '../copy': copy, '../ui': ui, ...themeModules('../'),
 };
 const helpSource = ts.transpileModule(readFileSync(new URL('../src/update-help-panel.tsx', import.meta.url), 'utf8'),

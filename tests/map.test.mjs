@@ -227,6 +227,19 @@ try {
     [{ 'name:ar': 'حوارة', name: 'Huwara' }, 'حوارة'], [{ name: 'RESHIT' }, ''],
     [{ name: 'OZ TSION' }, ''], [{ name: 'עוז ציון' }, ''], [{ name: 'גג' }, ''],
     [{ name: 'حوارة חווארה' }, ''], [{ name: '60' }, ''], [{}, ''],
+    [{ name: 'رام الله;Ramallah' }, 'رام الله'],
+    [{ name: 'البيرة ; Al-Bireh' }, 'البيرة'],
+    [{ 'name:ar': 'نابلس ; Nablus' }, 'نابلس'],
+  ];
+  const englishCases = [
+    [{}, ''],
+    [{ name: 'Ramallah;رام الله' }, 'Ramallah'],
+    [{ name: 'Al-Bireh ; البيرة' }, 'Al-Bireh'],
+    [{ 'name:en': 'Ramallah;Al-Bireh' }, 'Ramallah'],
+    [{ 'name:latin': 'Bireh ; Al-Bireh' }, 'Bireh'],
+    [{ name: 'עוז ציון' }, ''],
+    [{ name: 'رام الله' }, 'رام الله'],
+    [{ 'name:en': 'Nablus', name: 'نابلس' }, 'Nablus'],
   ];
   const html = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');
   const expectedArabicLetters = [...Array.from({ length: 26 }, (_, i) => String.fromCharCode(0x621 + i)), ...Array.from({ length: 10 }, (_, i) => String.fromCharCode(0x641 + i))];
@@ -246,6 +259,7 @@ try {
   const arExpression = labelField('ar');
   for (const [properties, expected] of arabicCases) assert.equal(evaluateLabel(arExpression, properties), expected, `Arabic label for ${JSON.stringify(properties)}`);
   const enExpression = labelField('en');
+  for (const [properties, expected] of englishCases) assert.equal(evaluateLabel(enExpression, properties), expected, `English label for ${JSON.stringify(properties)}`);
   assert.equal(evaluateLabel(enExpression, { name: 'גג' }), '');
   assert.equal(evaluateLabel(enExpression, { name: 'Ramallah' }), 'Ramallah');
   assert.deepEqual(etaRange(10), [10, 15]);
@@ -308,7 +322,11 @@ assert.ok(!backtracks([[35.2, 32.0], [35.201, 32.0], [35.2, 32.0001], [35.19, 32
 assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   assert.equal(roadPath({ latitude: 31.90381, longitude: 35.20341 }, { latitude: 32.2211, longitude: 35.2544 }), '/route?from=31.904,35.203&to=32.22110,35.25440');
   const local = labelField('en')[3];
-  assert.equal(local[0], 'let'); assert.deepEqual(local[2], ['to-string', ['get', 'name']]);
+  assert.equal(local[0], 'let');
+  assert.equal(local[1], 'n');
+  assert.equal(local[2][0], 'let');
+  assert.equal(local[2][1], 's');
+  assert.deepEqual(local[2][2], ['to-string', ['get', 'name']], 'missing name must coerce to string before index-of');
   assert.ok(JSON.stringify(local).includes('"index-of","ו"') && JSON.stringify(local).includes('"index-of","י"'));
 
   // T06: renderer capability and route provenance (tasks/maps-contract.md).
