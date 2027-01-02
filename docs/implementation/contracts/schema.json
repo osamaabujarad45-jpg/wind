@@ -406,6 +406,12 @@
     },
     {
       "type": "index",
+      "name": "subscriptions_user_request",
+      "tableName": "subscriptions",
+      "sql": "CREATE UNIQUE INDEX subscriptions_user_request ON subscriptions(user_id, request_id) WHERE request_id IS NOT NULL"
+    },
+    {
+      "type": "index",
       "name": "subscriptions_user_status",
       "tableName": "subscriptions",
       "sql": "CREATE INDEX subscriptions_user_status ON subscriptions(user_id, status)"
@@ -870,7 +876,7 @@
       "type": "table",
       "name": "subscriptions",
       "tableName": "subscriptions",
-      "sql": "CREATE TABLE subscriptions (\n  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), plan TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('pending','active','rejected')), price REAL NOT NULL,\n  activated_at INTEGER, ends_at INTEGER, created_at INTEGER NOT NULL)"
+      "sql": "CREATE TABLE subscriptions (\n  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), plan TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('pending','active','rejected')), price REAL NOT NULL,\n  activated_at INTEGER, ends_at INTEGER, created_at INTEGER NOT NULL, request_id TEXT)"
     },
     {
       "type": "table",
@@ -8091,6 +8097,14 @@
           "name": "created_at",
           "type": "INTEGER",
           "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "request_id",
+          "type": "TEXT",
+          "notnull": 0,
           "dflt_value": null,
           "pk": 0
         }

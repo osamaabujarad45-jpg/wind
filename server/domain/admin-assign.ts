@@ -17,7 +17,7 @@ type Deps = RefusalDeps & {
   text: (value: unknown, max: number, required?: boolean) => string;
   /** SQL that keeps the order from a captain its customer is kept apart from, checked by the assigning UPDATE itself. */
   pairOpen?: (driverId: number) => Promise<string>;
-  driverRate: (driverId: number) => Promise<number>;
+  driverRate: (driverId: number, service: string) => Promise<number>;
   commissionOn: (price: number, rate: number) => number;
   safetyFree: (orderId: number) => Promise<void>;
   hasOpenOffer: (orderId: number) => Promise<boolean>;
@@ -67,7 +67,7 @@ export function registerAdminAssignRoutes(route: Register, deps: Deps): void {
       if (deps.profileSwitching && deps.modeRefusal && await deps.modeRefusal(refusalOrder(order), Number(driver.id))) continue;
       // Advisory: the driver checks, a lapsed document included (read-only). The measured guard writes reservations, so it runs on
       // assign, not in this read.
-      const reason = await driverRefusal(driverDeps, refusalOrder(order), driver, await deps.driverRate(Number(driver.id)), true);
+      const reason = await driverRefusal(driverDeps, refusalOrder(order), driver, await deps.driverRate(Number(driver.id), String(order.service)), true);
       rows.push({ id: driver.id, name: driver.name, phone: driver.phone, vehicle: driver.vehicle, plate: driver.plate ?? null, eligible: reason === null, reason, advisory: true });
       if (rows.length === 100) break;
     }
@@ -106,7 +106,7 @@ export function registerAdminAssignRoutes(route: Register, deps: Deps): void {
           && await one("SELECT 1 FROM shop_orders WHERE order_id = ? AND merchant_state = 'handed_over'", orderId)) fail(409, 'cannot_release');
         if ((body.expectedStatus !== undefined && body.expectedStatus !== order.status)
           || (body.expectedDriverId !== undefined && (body.expectedDriverId ?? null) !== (order.driver_id ?? null))) fail(409, 'order_changed');
-        const rate = await deps.driverRate(driverId);
+        const rate = await deps.driverRate(driverId, String(order.service));
         const refused = await driverRefusal(deps, refusalOrder(order), driver, rate);
         // Every driver refusal is a 409 here: the admin is the authorized caller and the named driver is the ineligible one.
         // The driver's own accept answers 403 for its account state (blocked, pending), its own state rather than the order's.

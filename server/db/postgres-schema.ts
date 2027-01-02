@@ -3,7 +3,7 @@ import type { Persistence } from './persistence.ts';
 import { migratePostgresAccountProfiles } from './account-profiles.ts';
 
 export const MIGRATION_LOCK = 5703001;
-export const POSTGRES_SCHEMA_VERSION = 74;
+export const POSTGRES_SCHEMA_VERSION = 75;
 const firstMigration = 3, skippedMigration = 24;
 
 /** Runtime probes inspect the migration ledger without creating or changing it. */
@@ -323,6 +323,10 @@ async function migrateShopOperations(database: Persistence) {
   if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 74'))) {
     await database.run(readFileSync(new URL('./postgres-shop-money-refusals.sql', import.meta.url), 'utf8'));
     await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(74,?)', Date.now());
+  }
+  if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 75'))) {
+    await database.run(readFileSync(new URL('./postgres-subscriptions-idempotency.sql', import.meta.url), 'utf8'));
+    await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(75,?)', Date.now());
   }
 }
 
