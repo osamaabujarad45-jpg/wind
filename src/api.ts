@@ -505,12 +505,8 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
         if (!request.signal.aborted) {
           const code = errorCode(error);
           failures++;
-          if (terminal(code)) {
-            stopped = true;
-            if (isRevocationCode(code)) setFix(revokedLiveFix(path, orderChangeSeq));
-            return;
-          } // a revoked session or link ends the stream
-          pause = liveFixRetryDelayMs(error, code, failures);
+          if (terminal(code)) { stopped = true; if (REVOCATION_CODES.has(code)) setFix(revokedLiveFix({ path, orderChangeSeq })); return; } // a revoked session or link ends the stream
+          pause = liveFixRetryDelayMs({ error, code, failures });
         }
       } finally { pending = undefined; if (pendingRef.current === request) pendingRef.current = null; }
       if (!stopped && foreground) {
@@ -556,14 +552,14 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
   return fix?.path === path ? fix : idleLiveFix();
 }
 
+const REVOCATION_CODES = new Set(['not_found', 'forbidden']);
 const idleLiveFix = () => ({ value: undefined, driverChanged: false, matchEnded: false, revoked: false, orderChangeSeq: 0 });
-const isRevocationCode = (code: string) => code === 'not_found' || code === 'forbidden';
-const revokedLiveFix = (path: string, orderChangeSeq: number) =>
-  ({ path, value: null, driverChanged: false, matchEnded: true, revoked: true, orderChangeSeq });
-const liveFixRetryDelayMs = (error: unknown, code: string, failures: number) => {
-  const retryAfterMs = error instanceof ApiError ? error.retryAfterMs : undefined;
-  const maxDelay = code === 'network' ? MAX_OFFLINE_BACKOFF_MS : MAX_POLL_BACKOFF_MS;
-  const expDelay = Math.min(5_000 * Math.pow(2, Math.min(failures - 1, 4)), maxDelay);
+const revokedLiveFix = (input: { path: string; orderChangeSeq: number }) =>
+  ({ path: input.path, value: null, driverChanged: false, matchEnded: true, revoked: true, orderChangeSeq: input.orderChangeSeq });
+const liveFixRetryDelayMs = (input: { error: unknown; code: string; failures: number }) => {
+  const retryAfterMs = input.error instanceof ApiError ? input.error.retryAfterMs : undefined;
+  const maxDelay = input.code === 'network' ? MAX_OFFLINE_BACKOFF_MS : MAX_POLL_BACKOFF_MS;
+  const expDelay = Math.min(5_000 * Math.pow(2, Math.min(input.failures - 1, 4)), maxDelay);
   return retryAfterMs !== undefined ? Math.min(Math.max(expDelay, retryAfterMs), MAX_POLL_BACKOFF_MS) : expDelay;
 };
 

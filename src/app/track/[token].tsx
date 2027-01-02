@@ -37,10 +37,21 @@ const trackLivePath = (normalized: string, polled: Tracking | undefined, active:
     ? polled.driver ? `/track/${normalized}/live?driver=${polled.driver.ref}` : `/track/${normalized}/live`
     : null;
 
-const trackEtaPath = (normalized: string, polled: Tracking | undefined, shown: TrackFix | null, assignment: string | null, driverChanged: boolean) =>
-  shown && assignment && polled && !driverChanged
-    ? `/track/${normalized}/eta?journeyProtocol=1&driver=${encodeURIComponent(assignment)}&status=${encodeURIComponent(polled.status)}`
+const trackEtaPath = (input: { normalized: string; polled: Tracking | undefined; shown: TrackFix | null; assignment: string | null; driverChanged: boolean }) =>
+  input.shown && input.assignment && input.polled && !input.driverChanged
+    ? `/track/${input.normalized}/eta?journeyProtocol=1&driver=${encodeURIComponent(input.assignment)}&status=${encodeURIComponent(input.polled.status)}`
     : null;
+
+function resolveTrackDriver(input: { revoked: boolean; polled: Tracking | undefined; live: TrackLive }) {
+  if (input.revoked || !input.polled) return { fresh: null, assignment: null };
+  const fresh = input.live.value !== undefined ? newerFix(input.live.value, input.polled.driverLocation) : input.polled.driverLocation;
+  return { fresh, assignment: input.polled.driver?.ref ?? null };
+}
+
+function resolveTrackData(input: { revoked: boolean; polled: Tracking | undefined; driverChanged: boolean; shown: TrackFix | null }) {
+  if (input.revoked || !input.polled) return undefined;
+  return { ...input.polled, ...(input.driverChanged ? { driver: null, driverLocation: null } : { driverLocation: input.shown }) };
+}
 
 function resolveTrackSample(opts: {
   revoked: boolean;
@@ -50,23 +61,30 @@ function resolveTrackSample(opts: {
   now: number;
   monotonic: number;
 }) {
-  const { revoked, polled, live, kept, now, monotonic } = opts;
-  const fresh = revoked ? null : polled && live.value !== undefined ? newerFix(live.value, polled.driverLocation) : polled?.driverLocation;
-  const assignment = revoked ? null : polled?.driver?.ref ?? null;
-  const keptFix = !revoked && kept?.assignment === assignment ? kept?.fix ?? null : null;
-  const candidate = fresh ?? keptFix;
-  const fixClock = kept?.assignment === assignment ? kept.clock : undefined;
-  const fixAge = candidate ? publicFixAgeMs(candidate, now, fixClock, monotonic) : Infinity;
-  const shown = retainedPublicFix(candidate, now, fixClock, monotonic);
-  const data = !revoked && polled ? { ...polled, ...(live.driverChanged ? { driver: null, driverLocation: null } : { driverLocation: shown }) } : undefined;
+  const { fresh, assignment } = resolveTrackDriver(opts);
+  const keptMatches = !opts.revoked && opts.kept?.assignment === assignment;
+  const candidate = fresh ?? (keptMatches ? opts.kept?.fix ?? null : null);
+  const fixClock = keptMatches ? opts.kept?.clock : undefined;
+  const fixAge = candidate ? publicFixAgeMs(candidate, opts.now, fixClock, opts.monotonic) : Infinity;
+  const shown = retainedPublicFix(candidate, opts.now, fixClock, opts.monotonic);
+  const data = resolveTrackData({ revoked: opts.revoked, polled: opts.polled, driverChanged: opts.live.driverChanged, shown });
   return { fresh, assignment, candidate, fixClock, fixAge, shown, data };
 }
 
-function nextKeptFix(kept: KeptFix | undefined, valid: boolean, revoked: boolean, assignment: string | null, fresh: TrackFix | null | undefined) {
-  if (revoked || !valid) return kept !== undefined ? { changed: true, value: undefined } : { changed: false, value: kept };
-  if (assignment !== kept?.assignment || (fresh && fresh.updatedAt !== kept?.fix?.updatedAt))
-    return { changed: true, value: { assignment, fix: fresh ?? undefined } };
-  return { changed: false, value: kept };
+function nextKeptFix(input: {
+  kept: KeptFix | undefined; valid: boolean; revoked: boolean;
+  assignment: string | null; fresh: TrackFix | null | undefined;
+}) {
+  if (input.revoked || !input.valid) {
+    return input.kept === undefined ? { changed: false, value: input.kept } : { changed: true, value: undefined };
+  }
+  if (input.assignment !== input.kept?.assignment) {
+    return { changed: true, value: { assignment: input.assignment, fix: input.fresh ?? undefined } };
+  }
+  if (input.fresh && input.fresh.updatedAt !== input.kept?.fix?.updatedAt) {
+    return { changed: true, value: { assignment: input.assignment, fix: input.fresh } };
+  }
+  return { changed: false, value: input.kept };
 }
 
 export default function TrackScreen() {
@@ -90,10 +108,10 @@ export default function TrackScreen() {
   // A reassignment invalidates the snapshot's driver: hide the old car and name
   // even while the refresh that brings the new driver is failing.
   const { fresh, assignment, candidate, fixClock, fixAge, shown, data } = resolveTrackSample({ revoked, polled, live, kept, now, monotonic });
-  const keptUpdate = nextKeptFix(kept, valid, revoked, assignment, fresh);
+  const keptUpdate = nextKeptFix({ kept, valid, revoked, assignment, fresh });
   if (keptUpdate.changed) setKept(keptUpdate.value);
   const etaApi = useApi<{ eta?: JourneyEta; minutes: number | null; sharedRun?: boolean; delayed?: boolean; approach?: [number, number][]; road?: [number, number][] | null; fixUpdatedAt?: number }>(
-    valid && !revoked ? trackEtaPath(normalizedToken, polled, shown, assignment, live.driverChanged) : null,
+    valid && !revoked ? trackEtaPath({ normalized: normalizedToken, polled, shown, assignment, driverChanged: live.driverChanged }) : null,
     15_000,
   );
   const streamRevoked = !!live.revoked || etaApi.error === 'not_found';
