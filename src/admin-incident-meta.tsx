@@ -78,6 +78,10 @@ export function IncidentTakeoverPanel({ incident: d, currentUserId, busyId, onBu
   const busy = busyId !== null;
   const trimmed = reason.trim();
   const submit = async () => {
+    if (trimmed.length < 5) {
+      onError(c.reason_min5);
+      return;
+    }
     onBusy(d.id);
     onError('');
     try {
@@ -97,8 +101,8 @@ export function IncidentTakeoverPanel({ incident: d, currentUserId, busyId, onBu
       icon="swap-horizontal-outline"
       variant="outline"
       size="sm"
-      disabled={busy || trimmed.length < 5}
-      reason={busy ? c.wait_busy : c.reason_min5}
+      loading={busyId === d.id}
+      disabled={busy}
       onPress={submit}
     />
   </>;
