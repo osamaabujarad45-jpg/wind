@@ -670,14 +670,14 @@ export function Stepper({ value, min = 1, max = 99, step = 1, onChange, label, d
   return <View style={[styles.stepper, { flexDirection: row }]}>
     <Pressable accessibilityRole="button" accessibilityLabel={aloud(`${c.stepperDecrease} ${label}`)} onPress={() => change(-1)} disabled={disabled || value <= min}
       accessibilityState={{ disabled: disabled || value <= min }}
-      {...choiceFocusHandlers('dec', setFocusedKey)}
+      {...choiceFocusHandlers<'dec' | 'inc'>('dec', setFocusedKey)}
       style={[webNoOutline, styles.stepperKey, focusedKey === 'dec' && focusRingStyle]}>
       <Ionicons name="remove" size={18} color={decColor} />
     </Pressable>
     <Text maxFontSizeMultiplier={maxScale} accessibilityLabel={aloud(label)} accessibilityValue={{ min, max, now: value, text: String(value) }} style={styles.stepperValue}>{value}</Text>
     <Pressable accessibilityRole="button" accessibilityLabel={aloud(`${c.stepperIncrease} ${label}`)} onPress={() => change(1)} disabled={disabled || value >= max}
       accessibilityState={{ disabled: disabled || value >= max }}
-      {...choiceFocusHandlers('inc', setFocusedKey)}
+      {...choiceFocusHandlers<'dec' | 'inc'>('inc', setFocusedKey)}
       style={[webNoOutline, styles.stepperKey, focusedKey === 'inc' && focusRingStyle]}>
       <Ionicons name="add" size={18} color={incColor} />
     </Pressable>

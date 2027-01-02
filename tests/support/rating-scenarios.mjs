@@ -200,8 +200,8 @@ async function verifyCrossTargetAndPrivacy(call, { admin, customer, owner, sami,
   assert.equal(driverShopView.rating, null);
   assert.equal(driverShopView.driverRating, undefined, 'captain shop order detail never exposes driverRating');
   const driverJourney = await call('/orders?journeyProtocol=1', { token: sami.token });
-  assert.ok(driverJourney.orders.length > 0, 'captain journey list is non-empty so driverRating masking is not vacuous');
-  assert.ok(driverJourney.orders.every(o => o.driverRating === undefined), 'captain journey list omits driverRating');
+  assert.ok(Array.isArray(driverJourney) && driverJourney.length > 0, 'captain journey list is non-empty so driverRating masking is not vacuous');
+  assert.ok(driverJourney.every(o => o.driverRating === undefined), 'captain journey list omits driverRating');
 }
 
 export async function verifyPerServiceRatings({ call, advance, admin, customer, sami, rami, rideId, expectedRideTrips }) {
@@ -292,7 +292,8 @@ export async function verifyPerServiceRatings({ call, advance, admin, customer, 
 
   // Journey list endpoint also resolves per-service driverRating per order.
   const journey = await call('/orders?journeyProtocol=1', { token: customer.token });
-  const byId = new Map(journey.orders.map(order => [order.id, order]));
+  assert.ok(Array.isArray(journey), 'customer journey list returns an order array');
+  const byId = new Map(journey.map(order => [order.id, order]));
   assert.equal(byId.get(rideId).driverRating, 4);
   assert.equal(byId.get(completedParcel.id).driverRating, 2);
   assert.equal(byId.get(shopOne.id).driverRating, 5);
