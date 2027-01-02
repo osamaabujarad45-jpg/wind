@@ -902,26 +902,6 @@ function AccountLinksGroup({ me }: { me: Me }) {
   </ListGroup>;
 }
 
-function renderAccountDeleteGroup({ c, open, setOpen, password, setPassword, busy, entra, onDelete, onCancel }: {
-  c: Copy; open: boolean; setOpen: (v: boolean) => void; password: string; setPassword: (v: string) => void; busy: boolean;
-  entra: ReturnType<typeof useEntraReauth>; onDelete: (microsoft?: boolean) => void; onCancel: () => void;
-}) {
-  const reauth = c.deleteReauth; // shown over the password, spoken on the button that waits for it
-  return <ListGroup>
-    {!open ? <ListRow icon="trash-outline" label={c.deleteAccount} danger onPress={() => setOpen(true)} />
-      : <View style={{ padding: 16, gap: 8 }}>
-        <Txt>{reauth}</Txt>
-        <Field label={c.currentPassword} value={password} onChangeText={setPassword} secureTextEntry revealable autoComplete="password" disabled={busy} maxLength={100} />
-        <Button title={c.deleteAccount} variant="danger" disabled={!password || busy} loading={busy} hint={reauth}
-          onPress={() => confirm(c.deleteConfirm, () => { onDelete(); }, c.deleteAccount, c.no)} />
-        {!!entra.request && <Button title={c.deleteMicrosoft} variant="soft" disabled={busy}
-          onPress={() => confirm(c.deleteConfirm, () => { onDelete(true); }, c.deleteAccount, c.no)} />}
-        {entra.failed && <Button title={c.retry} variant="soft" disabled={busy} onPress={entra.retry} />}
-        <Button title={c.cancel} variant="ghost" disabled={busy} onPress={onCancel} />
-      </View>}
-  </ListGroup>;
-}
-
 function AccountPreferencesGroup({ me, language, setLanguage }: { me: Me; language: 'ar' | 'en'; setLanguage: (l: 'ar' | 'en') => void }) {
   const { c } = useCopy();
   const showPlaces = me.user.role === 'customer' && me.accountProfile?.mode !== 'shop';
@@ -949,25 +929,34 @@ async function executeAccountDelete(opts: {
   }
 }
 
-export function AccountScreen() {
-  const { me, signOut, forget, language, setLanguage } = useSession();
-  const { c, err } = useCopy();
+function useAccountDeleteState(forget: () => Promise<void>, err: (e: unknown) => string) {
   const [deleteError, setDeleteError] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const entra = useEntraReauth('/me/delete/challenge', deleteOpen);
-  if (!me) return null;
-  const { user, accountProfile: profile } = me;
   const deleteAccount = async (microsoft = false) => {
     if (pending.current || entra.revision !== apiSessionRevision()) return;
     pending.current = true; setBusy(true); setDeleteError('');
     try { await executeAccountDelete({ microsoft, password, entra, forget, setDeleteError, err }); }
     finally { pending.current = false; setBusy(false); if (microsoft) entra.retry(); }
   };
-  const customer = profile?.mode !== 'shop' && user.role === 'customer';
   const cancelDelete = () => { setDeleteOpen(false); setPassword(''); setDeleteError(''); entra.reset(); };
+  return { deleteError, setDeleteError, deleteOpen, setDeleteOpen, password, setPassword, busy, deleteDisabled: !password || busy, entra, deleteAccount, cancelDelete };
+}
+
+function isCustomerAccount(user: Me['user'], profile?: Me['accountProfile']) {
+  return profile?.mode !== 'shop' && user.role === 'customer';
+}
+
+export function AccountScreen() {
+  const { me, signOut, forget, language, setLanguage } = useSession();
+  const { c, err } = useCopy();
+  const { deleteError, setDeleteError, deleteOpen, setDeleteOpen, password, setPassword, busy, deleteDisabled, entra, deleteAccount, cancelDelete } = useAccountDeleteState(forget, err);
+  if (!me) return null;
+  const { user, accountProfile: profile } = me;
+  const customer = isCustomerAccount(user, profile);
   return <Screen>
     <Header title={c.account} />
     <AccountIdentityPlate me={me} customer={customer} />
@@ -985,7 +974,19 @@ export function AccountScreen() {
       <ListRow icon="log-out-outline" label={c.logout} tone="muted" action onPress={() => confirm(c.logoutConfirm, () => { void signOut().catch(e => setDeleteError(err(e))); }, c.logout, c.no)} />
     </ListGroup>
     {/* Apart from everything else, and last: the one row here that cannot be undone. */}
-    {renderAccountDeleteGroup({ c, open: deleteOpen, setOpen: setDeleteOpen, password, setPassword, busy, entra, onDelete: ms => { void deleteAccount(ms); }, onCancel: cancelDelete })}
+    <ListGroup>
+      {!deleteOpen ? <ListRow icon="trash-outline" label={c.deleteAccount} danger onPress={() => setDeleteOpen(true)} />
+        : <View style={{ padding: 16, gap: 8 }}>
+          <Txt>{c.deleteReauth}</Txt>
+          <Field label={c.currentPassword} value={password} onChangeText={setPassword} secureTextEntry revealable autoComplete="password" disabled={busy} maxLength={100} />
+          <Button title={c.deleteAccount} variant="danger" disabled={deleteDisabled} loading={busy} hint={c.deleteReauth}
+            onPress={() => confirm(c.deleteConfirm, () => { void deleteAccount(); }, c.deleteAccount, c.no)} />
+          {!!entra.request && <Button title={c.deleteMicrosoft} variant="soft" disabled={busy}
+            onPress={() => confirm(c.deleteConfirm, () => { void deleteAccount(true); }, c.deleteAccount, c.no)} />}
+          {entra.failed && <Button title={c.retry} variant="soft" disabled={busy} onPress={entra.retry} />}
+          <Button title={c.cancel} variant="ghost" disabled={busy} onPress={cancelDelete} />
+        </View>}
+    </ListGroup>
   </Screen>;
 }
 

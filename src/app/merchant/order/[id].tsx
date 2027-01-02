@@ -228,11 +228,11 @@ function orderEndsBelowMin(shop: MerchantShop, minFallback: number, line: ShopLi
 }
 
 function computeOrderView(params: {
-  order: Order; shop: Merchant | null | undefined; packing: PackingBag[];
+  order: Order; shop: Merchant | null | undefined;
   catalogueItems: MerchantItem[]; batchDraft: Record<number, BatchChoice>;
   language: string; c: CopyTable;
 }) {
-  const { order, shop, packing, catalogueItems, batchDraft, language, c } = params;
+  const { order, shop, catalogueItems, batchDraft, language, c } = params;
   const s = order.shop!;
   const live = s.lines.filter(l => !l.removed);
   const liveIds = new Set(live.map(l => l.id));
@@ -330,7 +330,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
   const prepClock = useCountdown(order?.shop?.prepDueAt ?? null, c.merchantPrepLeft, c.merchantPrepLate);
   if (!order?.shop) return <OrderLoadingView title={c.merchantMode} error={error} reload={reload} />;
   const { s, live, liveIds, missingWeight, batchMode, draftItems, batchBody, ends } = computeOrderView({
-    order, shop, packing, catalogueItems: catalogue.data?.items ?? [], batchDraft: editor.batchDraft, language, c,
+    order, shop, catalogueItems: catalogue.data?.items ?? [], batchDraft: editor.batchDraft, language, c,
   });
   const cleanPacking = prunePacking(packing, liveIds);
   const readyReason = resolveReadyReason({ change: s.change, missingWeight, packingOk: isPackingComplete(cleanPacking, live), language, c });

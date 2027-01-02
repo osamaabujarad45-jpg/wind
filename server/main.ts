@@ -6924,13 +6924,14 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
 
     const invoke = async () => {
       const target = /^\/api\/(?:orders|jobs|admin\/orders)\/(\d+)(?:\/|$)/.exec(url.pathname);
+      const targetId = target ? positiveId(target[1]) : null;
       // Release checks its saved acknowledgement before it reads the live order.
-      if (user?.accountMode && target && url.pathname.startsWith('/api/orders/') && !url.pathname.endsWith('/release')
+      if (user?.accountMode && targetId !== null && url.pathname.startsWith('/api/orders/') && !url.pathname.endsWith('/release')
         && ['POST','PATCH','DELETE'].includes(req.method ?? ''))
-        await getOrder(Number(target[1]), user);
-      if (persistence.backend === 'postgres' && persistence.inTransaction && target && ['POST','PATCH','DELETE'].includes(req.method ?? '')) {
+        await getOrder(targetId, user);
+      if (persistence.backend === 'postgres' && persistence.inTransaction && targetId !== null && ['POST','PATCH','DELETE'].includes(req.method ?? '')) {
         // Handler-owned authorization/replay ordering is part of the installed-client contract.
-        const orderId = Number(target[1]);
+        const orderId = targetId;
         // Staff authority before the order, as every admin write takes them: the other order closes a circle with a user edit
         // (staff row, then the driver's orders) and a role grant (platform administrators, then the staff row).
         if (user?.role === 'admin') await lockStaffRow(persistence, user.id);
