@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // WP08 quotes: immutable itinerary, minor-unit lines, versions, ETA band, 120s expiry, atomic consumption
 import { freshPostgres, selectRuntime } from './pg-support.mjs';
 const pg = await freshPostgres('quotes');
@@ -35,7 +36,7 @@ try {
   const customer2 = await register('0599000103', 'Omar');
   const driver = await register('0599000104', 'Sami', { role: 'driver', vehicle: 'car' });
   await call(`/admin/users/${driver.user.id}/approve`, { token: admin.token, body: {} });
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 20 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 20 });
 
   const orderInput = {
     service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small', shared: false,
@@ -196,13 +197,13 @@ try {
   // 8. Tariff change after quote still allows booking at old price (immutable)
   const price6 = await call('/price', { token: customer.token, body: orderInput });
   const oldPrice = price6.price;
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 99 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 99 });
   const order6 = await call('/orders', { token: customer.token, body: { ...orderInput, quoteId: price6.quoteId, requestId: randomUUID() } });
   assert.equal(order6.price, oldPrice);
   // Legacy quotedPrice path should now fail price_changed
   await call('/orders', { token: customer.token, body: { ...orderInput, quotedPrice: oldPrice, requestId: randomUUID() }, expect: 409 });
   // Reset tariff
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 20 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 20 });
   console.log('✓ tariff change: quote immutable, legacy price_changed');
 
   // 9. Old-client quotedPrice still works when quote not used
@@ -327,7 +328,7 @@ try {
 
   const localParcel = { ...orderInput, pickupCity: 'tulkarm', dropoffCity: 'tulkarm', option: 'large' };
   const localPins = { pickupPoint: city('tulkarm'), dropoffPoint: { latitude: 32.315, longitude: 35.025 } };
-  await call('/admin/settings', { token: admin.token, body: { rideBase: 15, ridePerKm: 1.1 } });
+  await saveAdminSettings(call, admin.token, { rideBase: 15, ridePerKm: 1.1 });
   const unpinnedRefusal = await call('/price', { token: customer2.token, body: localParcel, expect: 400 });
   assert.equal(unpinnedRefusal.error, 'parcel_pin_required', 'same-town parcel requires both door pins before quoting');
 

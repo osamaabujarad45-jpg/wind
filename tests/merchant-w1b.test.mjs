@@ -1,3 +1,4 @@
+import { callReviewedMerchant } from './support/admin-merchants.mjs';
 // Wave 1B-1 merchant contract checks.  This suite intentionally keeps the
 // customer-facing fields and the merchant-only fields in one place so a new
 // route cannot accidentally widen the shop's view or its offline copy.
@@ -108,7 +109,7 @@ const applyBody = { name: 'W1B Bakery', category: 'bakery', city: 'tulkarm', poi
     phone: '0599701001', licenceNo: 'W1B-1', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000,
     hours: Array.from({ length: 7 }, (_, weekday) => ({ weekday, openMinute: 0, closeMinute: 1440 })) };
   const applied = await call('/merchant/apply', { token: owner.token, body: applyBody });
-  await call(`/admin/merchants/${applied.merchant.id}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 100, deliveryFeeAgorot: 100, serviceFeeAgorot: 0, commissionBps: 500 } });
+  await callReviewedMerchant(call, `/admin/merchants/${applied.merchant.id}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 100, deliveryFeeAgorot: 100, serviceFeeAgorot: 0, commissionBps: 500 } });
   await expectError('/merchant/settings', { token: owner.token, body: { hours: [
     { weekday: 1, openMinute: 600, closeMinute: 800 }, { weekday: 1, openMinute: 700, closeMinute: 900 },
   ] } }, 400, 'invalid_input');

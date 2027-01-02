@@ -72,7 +72,7 @@ try {
   assert.equal(wrongBlocked.error, 'wrong_credentials');
 
   // Unblock: the same person signs in again.
-  await call(`/admin/users/${customer.user.id}/approve`, { token: admin.token, body: {} });
+  await call(`/admin/users/${customer.user.id}/approve`, { token: admin.token, body: { expectedStatus: 'blocked' } });
   const back = await login('0599810003', 'secret1', 200);
   assert.ok(back.token, 'an unblocked user gets a session');
   await call('/me', { token: back.token });

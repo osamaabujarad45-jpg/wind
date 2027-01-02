@@ -1,3 +1,4 @@
+import { callReviewedMerchant } from '../tests/support/admin-merchants.mjs';
 // Real-user simulation on the connected physical Android device (never an emulator).
 // Mode A (default): connects to Android Chrome via adb reverse + adb forward CDP (never clears Chrome profile or
 // touches production data), dispatches real touchscreen pans/pinches and drives real user journeys (Home, Book Pin,
@@ -200,7 +201,7 @@ const bakery = (await modeCall('/merchant/apply', { who: baker, body: {
   name: 'مخبز الهاتف', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3120, longitude: 35.0290 },
   phone: baker.user.phone, licenceNo: 'A53-9001', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000,
 } })).merchant;
-await call(`/admin/merchants/${bakery.id}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 } });
+await callReviewedMerchant(call, `/admin/merchants/${bakery.id}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 } });
 const shopMode = await call('/session/mode', { token: baker.token, body: { mode: 'shop', expectedRevision: 0 } });
 const shopRev = shopMode.accountProfile.revision;
 const bread = await modeCall('/merchant/items', { token: baker.token, revision: shopRev, body: { section: 'مخبوزات', nameAr: 'خبز طابون', nameEn: 'Taboon bread', priceAgorot: 1200, requestId: randomUUID() } });

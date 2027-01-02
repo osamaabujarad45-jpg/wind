@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // Goodwill credit on a resolved dispute (SPEC-dispute-credit.md).
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -25,7 +26,7 @@ try {
   const admin = await register('0599140001', 'Admin');
   await promote('0599140001');
   admin.token = (await call('/auth/login', { body: { phone: '0599140001', password: 'secret1' } })).token;
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 49 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 49 });
   const customer = await register('0599140002', 'Rana');
   const other = await register('0599140005', 'Huda');
   const driver = await register('0599140004', 'Driver', { role: 'driver', vehicle: 'car' });

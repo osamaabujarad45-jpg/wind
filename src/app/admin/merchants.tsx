@@ -23,6 +23,7 @@ import { useFormat } from '../../parts';
 import { useTheme } from '../../theme-context';
 
 type AdminMerchant = Merchant & { balanceAgorot: number; payableAgorot: number };
+type ShopTown = { city: string; enabled: boolean; updatedAt: number | null };
 type AdminStatement = { balanceAgorot: number; payableAgorot: number; heldAgorot: number; entries: { id: number; orderId: number | null; kind: string; amountAgorot: number; createdAt: number; reference: string | null; payoutChannel?: PayoutChannel }[]; nextBefore?: number | null };
 
 function shopWarnings(order: Order, c: Copy) {
@@ -51,13 +52,24 @@ export default function AdminMerchants() {
   const { data, error, reload } = useApi<{ merchants: AdminMerchant[] }>(`/admin/merchants${filter === 'all' ? '' : `?status=${filter}`}`, 30_000);
   // DLV-12, DLV-13, DLV-22: the server's attention list (no captain, handover problem, locked pickup code, fault missing after two days).
   const attention = useApi<{ orders: Order[] }>('/admin/shop/attention', 30_000);
-  const towns = useApi<{ towns: { city: string; enabled: boolean }[] }>('/admin/shop/towns', 30_000);
+  const towns = useApi<{ towns: ShopTown[] }>('/admin/shop/towns', 30_000);
   const [townsOpen, setTownsOpen] = useState(false);
   const [townBusy, setTownBusy] = useState<string | null>(null);
   const [newOpen, setNewOpen] = useState(false);
   const [application, setApplication] = useState(0);
   const [townError, setTownError] = useState('');
-  const saveTown = async (cityName: string, enabled: boolean) => { setTownBusy(cityName); try { await api('/admin/shop/towns', { city: cityName, enabled }); await towns.reload(); } catch (e) { setTownError(err(e)); } finally { setTownBusy(null); } };
+  const saveTown = async (town: ShopTown, enabled: boolean) => {
+    setTownBusy(town.city);
+    setTownError('');
+    try {
+      await api('/admin/shop/towns', { city: town.city, enabled, expectedEnabled: town.enabled, expectedUpdatedAt: town.updatedAt });
+    } catch (e) {
+      setTownError(err(e));
+    } finally {
+      await towns.reload();
+      setTownBusy(null);
+    }
+  };
   const createShop = async (input: ShopSubmission) => {
     await api('/admin/merchants', input);
     setNewOpen(false);
@@ -71,7 +83,7 @@ export default function AdminMerchants() {
     {header}
     <AdminTabs label={c.adminShops} value={filter} onChange={setFilter} items={[{ key: 'all', label: c.all }, { key: 'pending', label: c.merchantStatus_pending }, { key: 'active', label: c.merchantStatus_active }, { key: 'paused', label: c.merchantStatus_paused }, { key: 'rejected', label: c.adminShopRejected }]} />
     <AdminLine><AdminDisclosure label={c.adminShopTowns} open={townsOpen} onPress={() => setTownsOpen(value => !value)} />
-      {townsOpen && (towns.data?.towns ?? []).map(town => <Row key={town.city} style={{ justifyContent: 'space-between', minHeight: 48 }}><Txt variant="label">{city(town.city as never)[language]}</Txt><Switch value={town.enabled} disabled={townBusy === town.city} accessibilityLabel={aloud(city(town.city as never)[language])} onValueChange={next => { void saveTown(town.city, next); }} trackColor={{ true: palette.forest, false: palette.field }} thumbColor={palette.card} /></Row>)}
+      {townsOpen && (towns.data?.towns ?? []).map(town => <Row key={town.city} style={{ justifyContent: 'space-between', minHeight: 48 }}><Txt variant="label">{city(town.city as never)[language]}</Txt><Switch value={town.enabled} disabled={townBusy !== null} accessibilityLabel={aloud(city(town.city as never)[language])} onValueChange={next => { void saveTown(town, next); }} trackColor={{ true: palette.forest, false: palette.field }} thumbColor={palette.card} /></Row>)}
       {townsOpen && !!towns.error && <ErrorText>{err(towns.error)}</ErrorText>}
       {townsOpen && !!townError && <ErrorText>{townError}</ErrorText>}
     </AdminLine>

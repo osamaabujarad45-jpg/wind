@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 ﻿// WP03 runs the WP01 frozen HTTP corpus unchanged; only isolated storage setup/assertion reads are adapted.
 import {freshPostgres,selectRuntime} from './pg-support.mjs';
 // WP01 installed-client baseline. Uses only a fresh temporary SQLite database and loopback HTTP.
@@ -159,7 +160,7 @@ try {
     assert.ok(found.some(hit => hit.name === 'PG Contract Bakery' && hit.website === 'https://pg-bakery.example/'));
     const nearby = (await call(`/places/nearby?near=${near}&lang=en`, { token: customer.token })).hits;
     assert.ok(nearby.some(hit => hit.name === 'PG Contract Bakery'));
-    await call(`/admin/place-suggestions/${submitted.suggestion.id}/hide`, { token: admin.token, body: { reason: 'Not a public place' } });
+    await call(`/admin/place-suggestions/${submitted.suggestion.id}/hide`, { token: admin.token, body: { reason: 'Not a public place', expectedStatus: 'approved' } });
     const hidden = (await call(`/places/suggest?q=${encodeURIComponent('PG Contract Bakery')}&lang=en&near=${near}`, { token: customer.token })).hits;
     assert.ok(!hidden.some(hit => hit.name === 'PG Contract Bakery'));
   }
@@ -180,11 +181,11 @@ try {
   await exchange('foreign-order', 'foreign-customer', `/orders/${first.id}`, { token: foreign.token, expect: 404 });
   await exchange('job-card', 'driver', `/orders/${first.id}`, { token: driver.token });
   await exchange('admin-order', 'admin', `/orders/${first.id}`, { token: admin.token });
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 21 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 21 });
   assert.equal((await exchange('booking-replay-after-price-change', 'customer', '/orders', { token: customer.token, body: booking })).id, first.id);
   await exchange('booking-changed-payload', 'customer', '/orders', { token: customer.token, body: { ...booking, detail: 'Changed box' }, expect: 409 });
   await exchange('price-changed', 'customer', '/orders', { token: customer.token, body: { ...input, requestId: randomUUID() }, expect: 409 });
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 20 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 20 });
   let order = await transition('accept', 'driver', first, `/jobs/${first.id}/accept`, { token: driver.token, body: {} }, 'assigned');
   assert.equal(order.handoverCode, null);
   await exchange('stale-location', 'driver', '/location', { token: driver.token, body: { latitude: 31.9038, longitude: 35.2034, age: 61000 } });
@@ -279,14 +280,14 @@ try {
   const partnerQuote = await exchange('partner-quote', 'partner', '/partner/quotes', { partnerKey, body: input });
   const partnerBody = { ...input, externalRef: 'wp01:synthetic:external-reference', quotedPrice: partnerQuote.price };
   let partnerOrder = await exchange('partner-booking', 'partner', '/partner/orders', { partnerKey, body: partnerBody });
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 22 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 22 });
   assert.equal((await exchange('partner-replay', 'partner', '/partner/orders', { partnerKey,
     body: Object.fromEntries(Object.entries(partnerBody).reverse()) })).id, partnerOrder.id);
   await exchange('partner-altered-replay', 'partner', '/partner/orders', { partnerKey, body: { ...partnerBody, detail: 'Changed scope' }, expect: 409 });
 
   await exchange('partner-reference', 'partner', `/partner/orders/by-reference?externalRef=${partnerBody.externalRef}`, { partnerKey });
   await exchange('partner-foreign-order', 'partner', `/partner/orders/${first.id}`, { partnerKey, expect: 404 });
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 20 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 20 });
   partnerOrder = await step(await step(await accept(partnerOrder)));
   await exception(partnerOrder);
   await resolve(partnerOrder, 'return');
@@ -498,11 +499,11 @@ try {
       const paymentRequest = { city: 'hebron', note: 'PG payment guard', point: { latitude: 31.5326, longitude: 35.0998 } };
       const paymentPost = (id, action, token, body, expect = 200) => call(`/orders/${id}/destination/${action}`, { token, body, expect });
       const paymentOrder = async () => {
-        await call('/admin/settings', { token: admin.token, body: { parcelPrice: 34 } });
+        await saveAdminSettings(call, admin.token, { parcelPrice: 34 });
         const quotedPrice = (await call('/price', { token: customer.token, body: input })).price;
         const booked = await call('/orders', { token: customer.token, body: { ...input, requestId: randomUUID(), quotedPrice } });
         const assigned = await call(`/jobs/${booked.id}/accept`, { token: spare.token, body: {} });
-        await call('/admin/settings', { token: admin.token, body: { parcelPrice: 20 } });
+        await saveAdminSettings(call, admin.token, { parcelPrice: 20 });
         return assigned;
       };
       const insertIntent = (order, status) => persistence.run("INSERT INTO payment_intents(id,business_ref,order_id,quote_id,amount_minor,currency,status,provider,actor_id,created_at,updated_at) VALUES(?::uuid,?,?,NULL,?,'ILS',?,'fake',?,?,?)",

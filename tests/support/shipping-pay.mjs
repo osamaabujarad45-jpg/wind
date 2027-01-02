@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './admin-settings.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { crowKm } from '../../src/model.ts';
@@ -33,7 +34,7 @@ export async function checkPickupPay({ call, persistence, input, driver, other, 
   const earnings = () => call('/driver/earnings', { token: driver.token });
   const before = await cash();
   const beforeEarnings = await earnings();
-  const setRate = pickupPayPerKm => call('/admin/settings?payroll=1', { token: admin.token, body: { pickupPayPerKm } });
+  const setRate = pickupPayPerKm => saveAdminSettings(call, admin.token, { pickupPayPerKm });
   await setRate(1.25);
   const checkEntry = async (order, cents, actor) => {
     const entries = await persistence.all("SELECT kind, amount_cents, status, recorded_by FROM cash_entries WHERE source = 'pickup_pay' AND order_id = ?", order.id);

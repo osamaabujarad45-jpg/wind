@@ -1,3 +1,4 @@
+import { callReviewedMerchant } from './support/admin-merchants.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
@@ -190,7 +191,7 @@ try {
       point: { latitude: 32.312, longitude: 35.029 }, phone, licenceNo: 'TL-' + phone, payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * day, hours } });
     assert.equal((await search(name)).merchants.length, 0);
     await upload(token, image, 403);
-    await call(`/admin/merchants/${merchant.id}`, { token: admin, body: { status: 'active' } });
+    await callReviewedMerchant(call, `/admin/merchants/${merchant.id}`, { token: admin, body: { status: 'active' } });
     return { id: merchant.id, token, merchant };
   };
   const a = await openShop('0599518003', 'مخبز الأمل', 'bakery');
@@ -279,9 +280,14 @@ try {
   const same = await upload(b.token, image);
   assert.deepEqual(same, first);
   await settings(b.token, { cover: same.photo });
-  const adminRemove = (token, expect) => call(`/admin/merchants/${a.id}/photos/remove`, { token, body: { photo: first.url }, expect });
-  await adminRemove(a.token, 403);
-  await adminRemove(admin);
+  const { updated_at: revision } = await db.one('SELECT updated_at FROM merchants WHERE id = ?', a.id);
+  const adminRemove = (token, expectedUpdatedAt, expect = 200) =>
+    call(`/admin/merchants/${a.id}/photos/remove`, { token, body: { photo: first.url, expectedUpdatedAt }, expect });
+  await adminRemove(a.token, revision, 403);
+  assert.equal((await adminRemove(admin, revision - 1, 409)).error, 'settings_changed');
+  assert.equal((await search('الامل')).merchants[0].cover, first.url, 'stale removal keeps the current cover');
+  await adminRemove(admin, revision);
+  assert.equal((await adminRemove(admin, revision, 409)).error, 'settings_changed');
   assert.equal((await catalogue(a.token)).filter(row => row.photo).length, 0);
   assert.equal((await search('الامل')).merchants[0].cover, undefined);
   assert.equal((await search('my shop')).merchants[0].cover, same.url);

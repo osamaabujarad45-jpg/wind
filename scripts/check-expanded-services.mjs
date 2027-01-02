@@ -32,9 +32,9 @@ const until = async (check, label) => {
 };
 try {
   const common = { ...f.common, vehicleClasses: ['car', 'van'] };
-  const from = await f.post('/areas', { ...common, key: 'synthetic_from', geometry: polygon(35.19, 31.89, 35.21, 31.91) });
-  const to = await f.post('/areas', { ...common, key: 'synthetic_to', geometry: polygon(35.25, 32.21, 35.27, 32.23) });
-  await f.post('/routes', { ...common, key: 'synthetic_forward', fromAreaId: from.id, toAreaId: to.id, corridor: polygon(35.18, 31.88, 35.28, 32.24) });
+  const from = await f.post('/areas', { ...common, key: 'synthetic_from', expectedVersion: 0, geometry: polygon(35.19, 31.89, 35.21, 31.91) });
+  const to = await f.post('/areas', { ...common, key: 'synthetic_to', expectedVersion: 0, geometry: polygon(35.25, 32.21, 35.27, 32.23) });
+  await f.post('/routes', { ...common, key: 'synthetic_forward', expectedVersion: 0, fromAreaId: from.id, toAreaId: to.id, corridor: polygon(35.18, 31.88, 35.28, 32.24) });
   await f.activatePolicy();
   const who = await addDriver(f, { latitude: 31.9, longitude: 35.19 });
   const van = await f.account('driver', 'van');

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { parseExpectedTermsVersion } from '../../server/domain/merchant-payout-terms.ts';
 import { parsePayoutTerms, payoutBlocker } from '../../src/merchant-payout-rules.ts';
+import { callReviewedMerchant, reviewMerchant } from './admin-merchants.mjs';
 
 export const bankTerms = {
   payoutChannel: 'bank_transfer', payoutFrequency: 'weekly', payoutMinAgorot: 100, payoutAccountRef: 'QA-PRIVATE-IBAN',
@@ -92,13 +93,13 @@ export async function checkPayoutApplication({ call, err, admin, point }) {
   const path = '/admin/merchants/' + merchant.id;
   const missing = { token: admin.token, body: { requestId: randomUUID(), amountAgorot: 150, reference: 'UNVERIFIED' } };
   await err(path + '/payout', missing, 409, 'terms_missing');
-  await err(path, { token: admin.token, body: { status: 'active', ...bankTerms, payoutAccountRef: null } }, 409, 'terms_missing');
-  const approved = await call(path, { token: admin.token, body: { status: 'active' } });
+  await err(path, await reviewMerchant(call, path, { token: admin.token, body: { status: 'active', ...bankTerms, payoutAccountRef: null } }), 409, 'terms_missing');
+  const approved = await callReviewedMerchant(call, path, { token: admin.token, body: { status: 'active' } });
   assert.equal(approved.payoutTermsVersion, 1);
   assert.ok(approved.payoutTermsVerifiedAt);
   await err(path + '/payout', missing, 409, 'terms_missing');
   await err(path + '/payout', { ...missing, body: { ...missing.body, requestId: randomUUID() } }, 409, 'insufficient_balance');
-  await call(path, { token: admin.token, body: { status: 'paused' } });
+  await callReviewedMerchant(call, path, { token: admin.token, body: { status: 'paused' } });
 }
 
 export async function checkLegacyTerms({ call, err, admin, db, merchantId }) {
@@ -122,7 +123,7 @@ export async function checkLegacyTerms({ call, err, admin, db, merchantId }) {
   await err(path + '/payout', { token, body: { ...missing, requestId: missing.requestId.toUpperCase() } }, 409, 'terms_missing');
   for (const badVersion of badTermsVersions) {
     await err(path, { token, body: { ...bankTerms, verifyPayout: true, expectedTermsVersion: badVersion } }, 400, 'invalid_input');
-    await err(path, { token, body: { expectedTermsVersion: badVersion } }, 400, 'invalid_input');
+    await err(path, await reviewMerchant(call, path, { token, body: { expectedTermsVersion: badVersion } }), 400, 'invalid_input');
     const badReq = randomUUID();
     await err(path + '/payout', { token, body: { ...missing, requestId: badReq, expectedTermsVersion: badVersion } }, 400, 'invalid_input');
     assert.equal(await db.one('SELECT 1 FROM shop_money_refusals WHERE request_id = ?', badReq.toLowerCase()), undefined,

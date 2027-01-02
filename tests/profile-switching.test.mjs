@@ -1,3 +1,4 @@
+import { callReviewedMerchantForAccount } from './support/admin-merchants.mjs';
 import assert from 'node:assert/strict';
 import { privateControlProxy } from './support/control-proxy.mjs';
 import { randomUUID, createECDH, createHash } from 'node:crypto';
@@ -82,7 +83,7 @@ async function call(path, token, input, revision, expected = 200, code) {
 }
 
 async function correctShopApplication({ admin, phone, merchant, item, captain }) {
-  const rejected = await call('/admin/merchants/' + merchant.id + '/reject', admin, { reason: 'Correct the shop entrance' });
+  const rejected = await callReviewedMerchantForAccount(call, '/admin/merchants/' + merchant.id + '/reject', admin, { reason: 'Correct the shop entrance' });
   const current = (await call('/merchant', phone)).merchant;
   assert.equal(current.rejectReason, 'Correct the shop entrance');
   assert.equal(current.rejectedAt, rejected.merchant.rejectedAt);
@@ -99,7 +100,7 @@ async function correctShopApplication({ admin, phone, merchant, item, captain })
   assert.equal((await call('/merchant/catalogue', phone)).items[0].id, item.id);
   assert.equal((await call('/me', phone)).accountProfile.revision, 1);
   await call('/merchant/apply', phone, patch, 1, 409, 'merchant_exists');
-  const second = await call('/admin/merchants/' + merchant.id + '/reject', admin, { reason: 'Correct the trade licence' });
+  const second = await callReviewedMerchantForAccount(call, '/admin/merchants/' + merchant.id + '/reject', admin, { reason: 'Correct the trade licence' });
   await call('/merchant/apply', phone, patch, 1, 409, 'merchant_exists');
   const personal = await login(2);
   const next = { ...patch, licenceNo: 'QA-45', expectedRejectedAt: second.merchant.rejectedAt };
@@ -230,7 +231,7 @@ try {
   assert.equal((await call('/merchant/items', phone, itemDraft, 1)).id, item.id);
   await correctShopApplication({ admin, phone, merchant, item, captain });
   await call('/merchant/settings', phone, { paused: false }, 1, 409, 'shop_approval_required');
-  await call(`/admin/merchants/${merchant.id}`, admin, { status: 'active' });
+  await callReviewedMerchantForAccount(call, `/admin/merchants/${merchant.id}`, admin, { status: 'active' });
   assert.deepEqual((await call('/shop/merchants', buyer)).merchants, []);
   await call('/merchant/settings', phone, { paused: false }, 1, 409, 'shop_hours_required');
   const hours = Array.from({ length: 7 }, (_, weekday) => ({ weekday, openMinute: 0, closeMinute: 1440 }));
@@ -478,7 +479,7 @@ try {
     point: shopPoint, phone: '0599691036', licenceNo: 'QA-R6', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 7 * 86_400_000 }, 0);
   const restaurantMode = await switchTo(restaurant, 'shop', 0);
   const meal = await call('/merchant/items', restaurant, { ...itemDraft, nameAr: 'وجبة', nameEn: 'Lunch', requestId: randomUUID() }, restaurantMode.revision);
-  await call(`/admin/merchants/${opened.merchant.id}`, admin, { status: 'active' });
+  await callReviewedMerchantForAccount(call, `/admin/merchants/${opened.merchant.id}`, admin, { status: 'active' });
   await call('/merchant/settings', restaurant, { paused: false, hours }, restaurantMode.revision);
   const food = await call('/orders', buyer, { ...basket, merchantId: opened.merchant.id, requestId: randomUUID(),
     lines: [{ itemId: meal.id, qtyMilli: 1000, policy: 'remove' }] }, 0);

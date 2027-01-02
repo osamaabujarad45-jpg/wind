@@ -8,12 +8,14 @@ type Row = Record<string, any>;
 type Register = (method: string, path: string, handler: (ctx: { user: User; body: Row; params: string[]; query: URLSearchParams }) => Promise<unknown>) => unknown;
 type WriteResult = { changes: number | bigint; lastInsertRowid: number | bigint };
 type Transaction = <T>(work: () => Promise<T>) => Promise<T>;
+const decisionStatus = { approve: 'approved', hide: 'hidden' } as const;
 type Guards = {
   all: (sql: string, ...params: SQLInputValue[]) => Promise<Row[]>;
   one: (sql: string, ...params: SQLInputValue[]) => Promise<Row | undefined>;
   run: (sql: string, ...params: SQLInputValue[]) => Promise<WriteResult>;
   fail: (status: number, code: string) => never;
   need: (user: User, ...roles: Role[]) => void;
+  needReviewer: (user: User, lock?: boolean) => Promise<void>;
   limit: (key: string, maximum: number, windowMs: number) => Promise<unknown>;
   limitKey: (userId: number) => string;
   /** The server's one contact rule (WIND_CONTACT_VERIFICATION_REQUIRED): the same gate as booking. */
@@ -177,7 +179,7 @@ export function registerPlaceContributionRoutes(route: Register, guards: Guards)
   route('POST', '/api/me/places/suggestions', submit);
 
   route('GET', '/api/admin/place-suggestions', async ({ user, query }) => {
-    guards.need(user, 'admin');
+    await guards.needReviewer(user);
     const requested = query.get('status');
     const status = requested && ['pending', 'approved', 'hidden'].includes(requested) ? requested : 'pending';
     const rows = await guards.all(`SELECT p.*, u.phone author_phone FROM place_suggestions p LEFT JOIN users u ON u.id = p.author_id
@@ -186,22 +188,24 @@ export function registerPlaceContributionRoutes(route: Register, guards: Guards)
   });
 
   const decide = async ({ user, params, body, action }: { user: User; params: string[]; body: Row; action: 'approve' | 'hide' }) => {
-    guards.need(user, 'admin');
+    await guards.needReviewer(user);
     const id = Number(params[0]);
     if (!Number.isSafeInteger(id) || id < 1) guards.fail(400, 'invalid_input');
     const reason = clean(body.reason, 240) ?? '';
     if (action === 'hide' && reason.length < 3) guards.fail(400, 'invalid_input');
     if (hasMarkup(reason) || holdsPhoneNumber(reason)) guards.fail(400, 'invalid_input');
     return transaction(async () => {
+      await guards.needReviewer(user, true);
       const current = await guards.one('SELECT * FROM place_suggestions WHERE id = ?', id);
       if (!current) guards.fail(404, 'not_found');
-      if (action === 'approve' && current.status === 'approved') return { suggestion: publicRow(current) };
-      if (action === 'hide' && current.status === 'hidden') return { suggestion: publicRow(current) };
+      const nextStatus = decisionStatus[action];
+      if (current.status === nextStatus) return { suggestion: publicRow(current) };
       // Approve takes a pending row only; hide also takes down a published one. The status read above guards a concurrent decision.
-      if (action === 'approve' && current.status !== 'pending') guards.fail(409, 'suggestion_changed');
+      const expectedStatus = action === 'approve' ? 'pending' : body.expectedStatus;
+      if (current.status !== expectedStatus) guards.fail(409, 'suggestion_changed');
       const now = Date.now();
       const result = await guards.run(`UPDATE place_suggestions SET status = ?, reviewed_by = ?, review_reason = ?, reviewed_at = ?, approved_at = ?, updated_at = ?
-        WHERE id = ? AND status = ?`, action === 'approve' ? 'approved' : 'hidden', user.id, reason, now, action === 'approve' ? now : current.approved_at ?? null, now, id, current.status);
+        WHERE id = ? AND status = ?`, nextStatus, user.id, reason, now, action === 'approve' ? now : current.approved_at ?? null, now, id, current.status);
       if (!Number(result.changes)) guards.fail(409, 'suggestion_changed');
       await guards.run(`INSERT INTO place_suggestion_audit (suggestion_id, actor_id, action, reason, created_at) VALUES (?, ?, ?, ?, ?)`, id, user.id, action, reason, now);
       const updated = await guards.one('SELECT * FROM place_suggestions WHERE id = ?', id) ?? guards.fail(500, 'server_error');
@@ -211,7 +215,7 @@ export function registerPlaceContributionRoutes(route: Register, guards: Guards)
   route('POST', '/api/admin/place-suggestions/:id/approve', ctx => decide({ ...ctx, action: 'approve' }));
   route('POST', '/api/admin/place-suggestions/:id/hide', ctx => decide({ ...ctx, action: 'hide' }));
   route('POST', '/api/admin/place-suggestions/:id/decision', async ctx => {
-    guards.need(ctx.user, 'admin');
+    await guards.needReviewer(ctx.user);
     if (ctx.body.action === 'approve') return decide({ ...ctx, action: 'approve' });
     if (ctx.body.action === 'hide') return decide({ ...ctx, action: 'hide' });
     return guards.fail(400, 'invalid_input');

@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
@@ -288,7 +289,7 @@ try {
   assert.equal(outsideCounters.osrmOk, beforeOk);
   const driver = await call('/auth/register', { body: { phone: '0599887003', name: 'Pilot Driver', password: 'secret1', role: 'driver', vehicle: 'car' } });
   await call(`/admin/users/${driver.user.id}/approve`, { token: admin.token, body: {} });
-  await call('/admin/settings', { token: admin.token, body: { driverCashCap: 1 } });
+  await saveAdminSettings(call, admin.token, { driverCashCap: 1 });
   const rideQuote = await call('/price', { token: customer.token, body: { service: 'ride', option: '1', pickupCity: 'tulkarm', dropoffCity: 'nablus', pickupPoint: tulkarm, dropoffPoint: nablus } });
   const rideOrder = await call('/orders', { token: customer.token, body: { service: 'ride', option: '1', pricing: 'smart', contact: '0599887002', pickupNote: 'Pilot pickup', dropoffNote: 'Pilot dropoff', pickupCity: 'tulkarm', dropoffCity: 'nablus', pickupPoint: tulkarm, dropoffPoint: nablus, quotedPrice: rideQuote.price } });
   const driverSession = await call('/auth/login', { body: { phone: '0599887003', password: 'secret1' } });

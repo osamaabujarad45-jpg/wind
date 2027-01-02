@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // Driver cash settlement (SPEC-cash-settlement.md): commission owed, confirmed handovers, adjustments.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -36,7 +37,7 @@ try {
   const driver = await call('/auth/register', { body: { phone: '0599300003', name: 'Sami', password: 'secret1', role: 'driver', vehicle: 'car' } });
   const other = await call('/auth/register', { body: { phone: '0599300004', name: 'Omar', password: 'secret1', role: 'driver', vehicle: 'car' } });
   for (const d of [driver, other]) await call(`/admin/users/${d.user.id}/approve`, { token: admin.token, body: {} });
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 49 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 49 });
 
   const input = { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small', shared: false,
     pickupNote: 'A', dropoffNote: 'B', contact: '0599300002', detail: 'Box' };
@@ -379,7 +380,7 @@ try {
   let otherCash = await call('/driver/cash', { token: other.token });
   assert.equal(otherCash.capCents, Math.round(standard.driverCashCap * 100), 'the default cap is reported');
   const startExposure = otherCash.exposureCents;
-  await call('/admin/settings', { token: admin.token, body: { driverCashCap: (startExposure + 735 + 100) / 100 } }); // room for exactly one job
+  await saveAdminSettings(call, admin.token, { driverCashCap: (startExposure + 735 + 100) / 100 }); // room for exactly one job
   await call('/admin/settings', { token: other.token, body: { driverCashCap: 5000 }, expect: 403 });
   await call('/admin/settings', { token: admin.token, body: { driverCashCap: 5001 }, expect: 400 });
   const newOrder = () => call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input) } });
@@ -398,13 +399,13 @@ try {
   assert.equal((await call('/driver/cash', { token: other.token })).exposureCents, startExposure + 735);
   await call(`/jobs/${held.id}/accept`, { token: second.token, body: {}, expect: 404 });
   const doubleTap = await newOrder();
-  await call('/admin/settings', { token: admin.token, body: { driverCashCap: 1000 } });
+  await saveAdminSettings(call, admin.token, { driverCashCap: 1000 });
   for (const taken of await Promise.all([1, 2].map(() => call(`/jobs/${doubleTap.id}/accept`, { token: second.token, body: {} }))))
     assert.equal(taken.driverId, second.user.id, 'a double tap on a new job takes it once and both replies say so');
   await call(`/orders/${doubleTap.id}/release`, { token: second.token, body: {} });
   await call(`/jobs/${doubleTap.id}/accept`, { token: second.token, body: {}, expect: 404 });
   await call(`/orders/${doubleTap.id}/cancel`, { token: customer.token, body: {} });
-  await call('/admin/settings', { token: admin.token, body: { driverCashCap: (startExposure + 735 + 100) / 100 } });
+  await saveAdminSettings(call, admin.token, { driverCashCap: (startExposure + 735 + 100) / 100 });
   assert.equal((await call(`/orders/${waiting.id}`, { token: customer.token })).status, 'searching', 'a refused accept leaves the job for others');
   held = await advance(other.token, await advance(other.token, held));
   held = await advance(other.token, held, { code: (await call(`/orders/${held.id}`, { token: customer.token })).handoverCode });
@@ -417,7 +418,7 @@ try {
   assert.equal((await call(`/jobs/${waiting.id}/accept`, { token: other.token, body: {} })).status, 'assigned', 'after the handover the driver works again');
 
   // ---- WP-01: door cash and typed variance are evidence only; commission and the owed maths do not move ----
-  await call('/admin/settings', { token: admin.token, body: { driverCashCap: 5000 } });
+  await saveAdminSettings(call, admin.token, { driverCashCap: 5000 });
   const dueCents = 4900; // the ₪49 parcel, no discount
   const toTransit = async () => {
     const o = await call(`/jobs/${(await newOrder()).id}/accept`, { token: other.token, body: {} });

@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // Promo codes (SPEC-promo-codes.md): customer pays less cash, Wind funds the discount through the driver's ledger.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -25,7 +26,7 @@ try {
   const admin = await call('/auth/register', { body: { phone: '0599120001', name: 'Admin', password: 'secret1' } });
   await promote('0599120001');
   admin.token = (await call('/auth/login', { body: { phone: '0599120001', password: 'secret1' } })).token;
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 49 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 49 });
   const customer = await call('/auth/register', { body: { phone: '0599120002', name: 'Salma', password: 'secret1' } });
   const second = await call('/auth/register', { body: { phone: '0599120004', name: 'Second', password: 'secret1' } });
   const driver = await call('/auth/register', { body: { phone: '0599120003', name: 'Driver', password: 'secret1', role: 'driver', vehicle: 'car' } });

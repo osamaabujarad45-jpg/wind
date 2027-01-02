@@ -59,13 +59,17 @@ try {
   const alert = () => call('/admin/alert-account', owner);
   assert.equal((await alert()).problem, 'not_set');
   assert.equal((await call('/admin/stats', owner)).alertProblem, 'not_set', 'the Dashboard says no phone rings');
-  const name = (phone, options) => call('/admin/alert-account', owner, { phone }, options);
+  const name = async (phone, options) => {
+    const current = await alert();
+    return call('/admin/alert-account', owner, { phone, expectedAccountId: current.accountId, expectedSource: current.source }, options);
+  };
   await name('123', { expect: 400, error: 'invalid_phone' });
   await name('0599690777', { expect: 404, error: 'alert_account_missing' });
   await name(owner.phone, { expect: 409, error: 'alert_account_admin' });
   await call('/admin/alert-account', customer, { phone: customer.phone }, { expect: 403 });
   const guard = await wind.register('0599690005', 'Synthetic Duty Phone');
   assert.equal((await name(guard.phone)).problem, 'no_notifications');
+  await call('/admin/alert-account', owner, { phone: null, expectedAccountId: null, expectedSource: null }, { expect: 409, error: 'settings_changed' });
   await call('/admin/alert-account/test', owner, {}, { expect: 409, error: 'alert_account_unreachable' });
   const { x, y } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).publicKey.export({ format: 'jwk' });
   sqliteOutbox.setPaused(true); // nothing leaves this machine: the queue is what is checked

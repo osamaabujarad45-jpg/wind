@@ -1,3 +1,4 @@
+import { callReviewedMerchant } from './support/admin-merchants.mjs';
 // Wave 5 Step 2: Store Marketplace Item Variants / Modifier Groups & Batched Substitutions.
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -241,7 +242,7 @@ try {
     },
   });
   const merchantId = applied.merchant.id;
-  await call(`/admin/merchants/${merchantId}`, {
+  await callReviewedMerchant(call, `/admin/merchants/${merchantId}`, {
     token: admin.token,
     body: { status: 'active', minOrderAgorot: 3000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200 },
   });

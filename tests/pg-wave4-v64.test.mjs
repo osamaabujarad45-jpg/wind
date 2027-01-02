@@ -69,13 +69,8 @@ try {
   staff.token = (await call('/auth/login', { body: { phone: '0599640009', password: 'synthetic-v64-password' } })).token;
   for (const role of ['support', 'dispatcher', 'driver_reviewer', 'safety']) {
     await persistence.run('UPDATE users SET staff_role = ? WHERE id = ?', role, staff.user.id);
-    const body = await call('/admin/merchants', { token: staff.token });
-    const row = body.merchants.find(item => item.id === legacy.id);
-    assert.ok(row, `${role} still sees the merchant row`);
-    for (const key of payoutKeys) {
-      assert.equal(Object.hasOwn(row, key), false, `${role} must not receive ${key}`);
-      assert.equal(row[key], undefined, `${role} must not receive ${key}`);
-    }
+    const body = await call('/admin/merchants', { token: staff.token, expect: 403 });
+    assert.equal(body.error, 'forbidden', `${role} must not read /admin/merchants`);
     assert.equal(JSON.stringify(body).includes('PG-PRIVATE-ACCOUNT'), false, `${role} must not receive payout account ref`);
     if (role === 'support') {
       const deniedVerify = await call(`/admin/merchants/${legacy.id}`, { token: staff.token, expect: 403, body: {
@@ -190,7 +185,7 @@ try {
     } });
     assert.equal(verifyErr.error, 'service_unavailable');
     const payoutInputErr = await call(`/admin/merchants/${pre77ShopId}`, { token: admin.token, expect: 503, body: {
-      payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100,
+      expectedUpdatedAt: listedAdmin.updatedAt, payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100,
     } });
     assert.equal(payoutInputErr.error, 'service_unavailable');
     const createMerchantErr = await call('/admin/merchants', { token: admin.token, expect: 503, body: {

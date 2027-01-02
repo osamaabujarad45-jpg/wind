@@ -1,3 +1,4 @@
+import { callReviewedMerchant } from './support/admin-merchants.mjs';
 // Horizon 2 Pillar 4: end-to-end order payment rail. POST /api/orders (legacy, quote-bound and Shop) validates the rail
 // fail-closed against the active market, persists orders.payment_method and returns paymentMethod; the app's saved
 // commands carry it and the checkout keeps the cash-only wording for cash. Runs on SQLite, and with --postgres.
@@ -222,7 +223,7 @@ try {
   const applied = await call('/merchant/apply', { token: owner.token, body: { name: 'Rail Bakery', category: 'bakery', city: 'tulkarm',
     point: { latitude: 32.3120, longitude: 35.0290 }, phone: '0599761011', licenceNo: 'PM-1', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000 } });
   const merchantId = applied.merchant.id;
-  await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 1000, deliveryFeeAgorot: 1000,
+  await callReviewedMerchant(call, `/admin/merchants/${merchantId}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 1000, deliveryFeeAgorot: 1000,
     serviceFeeAgorot: 0, commissionBps: 1000 } });
   const bread = await call('/merchant/items', { token: owner.token, body: { section: 'Bread', nameAr: 'خبز', nameEn: 'Bread', priceAgorot: 500 } });
   const shopBody = extra => ({ service: 'shop', merchantId, lines: [{ itemId: bread.id, qtyMilli: 2000, policy: 'remove' }], dropoffCity: 'tulkarm',

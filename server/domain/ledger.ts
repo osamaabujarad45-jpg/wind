@@ -189,9 +189,14 @@ export class Ledger {
     return Number(row!.balance);
   }
   async adminBalances(actor: Actor) {
-    await this.gate(); needStaff(await staffActor(this.db, actor), this.fail, 'finance');
-    const rows = await this.db.all('SELECT a.id,a.code,a.kind,a.owner_id,COALESCE(sum(e.debit_minor-e.credit_minor),0) AS balance_minor FROM ledger_accounts a LEFT JOIN ledger_entries e ON e.account_id=a.id GROUP BY a.id ORDER BY a.code');
-    return rows;
+    const read = async () => {
+      await this.gate();
+      actor = await staffActor(this.db, actor, this.db.backend === 'postgres');
+      needStaff(actor, this.fail, 'finance');
+      return this.db.all('SELECT a.id,a.code,a.kind,a.owner_id,COALESCE(sum(e.debit_minor-e.credit_minor),0) AS balance_minor FROM ledger_accounts a LEFT JOIN ledger_entries e ON e.account_id=a.id GROUP BY a.id ORDER BY a.code');
+    };
+    if (this.db.inTransaction) return read();
+    return this.db.transaction(read, { commandId: randomUUID() });
   }
   async projectedExposure(driverId: number, proposedCommissionMinor = 0) {
     if (!Number.isSafeInteger(proposedCommissionMinor) || proposedCommissionMinor < 0) this.fail(400, 'invalid_amount');

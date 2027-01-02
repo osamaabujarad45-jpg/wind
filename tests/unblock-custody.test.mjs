@@ -54,14 +54,14 @@ try {
   await call(`/admin/users/${driver.user.id}`, { token: adminTok, body: { status: 'blocked', recovery: 'return' } });
 
   // THE REGRESSION: unblocking must not silently re-activate a driver still holding the parcel.
-  const unblock = await call(`/admin/users/${driver.user.id}/approve`, { token: adminTok, body: {}, expect: 409 });
+  const unblock = await call(`/admin/users/${driver.user.id}/approve`, { token: adminTok, body: { expectedStatus: 'blocked' }, expect: 409 });
   assert.equal(unblock.error, 'carrying_parcels', 'unblock must refuse while custody is open');
   assert.equal((await call('/admin/users?status=blocked', { token: adminTok })).find(u => u.id === driver.user.id).status, 'blocked');
 
   // BE-04: repeating the block acknowledgement cannot replace support taking custody.
-  assert.equal((await call(`/admin/users/${driver.user.id}/approve`, { token: adminTok, body: { recovery: 'return' }, expect: 409 })).error, 'carrying_parcels');
+  assert.equal((await call(`/admin/users/${driver.user.id}/approve`, { token: adminTok, body: { recovery: 'return', expectedStatus: 'blocked' }, expect: 409 })).error, 'carrying_parcels');
   await call(`/admin/orders/${order.id}/resolve`, { token: adminTok, body: { action: 'support_takeover', reason: 'Office took custody' } });
-  const cleared = await call(`/admin/users/${driver.user.id}/approve`, { token: adminTok, body: {} });
+  const cleared = await call(`/admin/users/${driver.user.id}/approve`, { token: adminTok, body: { expectedStatus: 'blocked' } });
   assert.equal(cleared.status, 'active');
 
   // A pending driver (no custody) still approves with no body, as before.

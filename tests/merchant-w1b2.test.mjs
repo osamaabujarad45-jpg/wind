@@ -1,3 +1,4 @@
+import { callReviewedMerchant, reviewMerchant } from './support/admin-merchants.mjs';
 // Wave 1B-2 runtime coverage. This starts the real SQLite HTTP server and uses
 // the same API boundary as the app, while keeping fixture-only clock changes in
 // the database so the Hebron range boundaries remain deterministic.
@@ -27,7 +28,7 @@ const login = phone => call('/auth/login', { body: { phone, password: 'W1B2_secr
 
 async function verifyFirstPickup({ owner, admin, driver, merchantId, point, phone }) {
   const token = owner.token;
-  await call('/admin/merchants/' + merchantId, { token: admin.token, body: { status: 'active' } });
+  await callReviewedMerchant(call, '/admin/merchants/' + merchantId, { token: admin.token, body: { status: 'active' } });
   const hours = Array.from({ length: 7 }, (_, weekday) => ({ weekday, openMinute: 0, closeMinute: 1440 }));
   await call('/merchant/settings', { token, body: { hours, paused: false } });
   for (const bad of [[null], [{ weekday: 1, openMinute: 1440, closeMinute: 60 }],
@@ -148,7 +149,7 @@ try {
     phone: owner.user.phone, licenceNo: 'W1B2', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: now + 365 * day,
   } });
   const merchantId = apply.merchant.id;
-  await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 100, deliveryFeeAgorot: 100, serviceFeeAgorot: 0, commissionBps: 1000 } });
+  await callReviewedMerchant(call, `/admin/merchants/${merchantId}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 100, deliveryFeeAgorot: 100, serviceFeeAgorot: 0, commissionBps: 1000 } });
   const itemA = await call('/merchant/items', { token: owner.token, body: { section: 'Bread', nameAr: 'خبز', nameEn: 'Bread', priceAgorot: 500 } });
   const itemB = await call('/merchant/items', { token: owner.token, body: { section: 'Bread', nameAr: 'كعك', nameEn: 'Kaak', priceAgorot: 700 } });
   const itemC = await call('/merchant/items', { token: owner.token, body: { section: 'Bread', nameAr: 'حلوى', nameEn: 'Sweet', priceAgorot: 900 } });
@@ -221,7 +222,9 @@ try {
   const adminCreated = await call('/admin/merchants', { token: admin.token, body: { ...adminShopBody, hours: initialHours } });
   assert.deepEqual(adminCreated.merchant.hours, initialHours);
   const applicationPath = '/admin/merchants/' + adminCreated.merchant.id;
-  await expectError(applicationPath, { token: admin.token, body: { licenceExpiresAt: Number.MAX_SAFE_INTEGER } }, 400, 'invalid_input');
+  const review = (path, body) => reviewMerchant(call, path, { token: admin.token, body });
+  await expectError(applicationPath, await review(applicationPath, { licenceExpiresAt: Number.MAX_SAFE_INTEGER }), 400, 'invalid_input');
+  await expectError(applicationPath + '/reject', { token: admin.token, body: { reason: 'Blind review' } }, 409, 'settings_changed');
   await expectError(applicationPath + '/reject', { token: admin.token, body: { reason: 'Old review', expectedUpdatedAt: 0 } }, 409, 'settings_changed');
   assert.equal(adminCreated.merchant.phone, adminShopBody.phone);
   assert.equal(adminCreated.merchant.licenceExpiresAt, adminShopBody.licenceExpiresAt);
@@ -230,8 +233,8 @@ try {
   await expectError('/admin/merchants', { token: admin.token, body: { ...adminShopBody, name: 'Duplicate' } }, 409, 'merchant_exists');
   await expectError('/admin/merchants', { token: admin.token, body: { ...adminShopBody, ownerPhone: '0599899999', name: 'Missing' } }, 404, 'not_found');
   await expectError('/admin/merchants', { token: customer.token, body: adminShopBody }, 403, 'forbidden');
-  await expectError(`/admin/merchants/${adminCreated.merchant.id}/reject`, { token: admin.token, body: { reason: 'no' } }, 400, 'invalid_input');
-  await call(`/admin/merchants/${adminCreated.merchant.id}/reject`, { token: admin.token, body: { reason: 'Licence needs review' } });
+  await expectError(applicationPath + '/reject', await review(applicationPath + '/reject', { reason: 'no' }), 400, 'invalid_input');
+  await callReviewedMerchant(call, `/admin/merchants/${adminCreated.merchant.id}/reject`, { token: admin.token, body: { reason: 'Licence needs review' } });
   const rejected = db.prepare('SELECT status, rejected_at, reject_reason FROM merchants WHERE id = ?').get(adminCreated.merchant.id);
   assert.equal(rejected.status, 'pending');
   assert.ok(rejected.rejected_at);
@@ -270,24 +273,26 @@ try {
   assert.equal(reapplied.reject_reason, null);
 
   const open = await place(customer, itemA, 1000);
-  await expectError(`/admin/merchants/${merchantId}/identity`, { token: admin.token, body: { name: 'Moved', kind: 'bakery', city: 'tulkarm', point: { latitude: center.latitude + 0.004, longitude: center.longitude } } }, 409, 'open_orders');
-  const identity = await call(`/admin/merchants/${merchantId}/identity`, { token: admin.token, body: { name: 'W1B2 Patisserie', kind: 'sweets', city: 'tulkarm', point: center } });
+  const identityPath = `/admin/merchants/${merchantId}/identity`;
+  await expectError(identityPath, await review(identityPath, { name: 'Moved', kind: 'bakery', city: 'tulkarm', point: { latitude: center.latitude + 0.004, longitude: center.longitude } }), 409, 'open_orders');
+  const identity = await callReviewedMerchant(call, `/admin/merchants/${merchantId}/identity`, { token: admin.token, body: { name: 'W1B2 Patisserie', kind: 'sweets', city: 'tulkarm', point: center } });
   assert.equal(identity.merchant.name, 'W1B2 Patisserie');
   assert.equal(identity.merchant.kind, 'sweets');
   const update = { name: identity.merchant.name, kind: 'sweets', city: 'tulkarm', point: center, phone: '0599800015' };
   const endpoint = '/admin/merchants/' + merchantId + '/identity';
   await expectError(endpoint, { token: admin.token, body: { ...update, expectedUpdatedAt: 0 } }, 409, 'settings_changed');
-  await expectError(endpoint, { token: admin.token, body: { ...update, phone: 'not mobile' } }, 400, 'invalid_phone');
+  await expectError(endpoint, await review(endpoint, { ...update, phone: 'not mobile' }), 400, 'invalid_phone');
   const change = await call(endpoint, { token: admin.token, body: { ...update, expectedUpdatedAt: identity.merchant.updatedAt } });
   assert.equal(change.merchant.phone, update.phone);
   assert.equal((await call('/orders/' + open.id, { token: customer.token })).pickupContact, owner.user.phone);
   assert.ok(open.id);
 
+  const townRevision = result => result.towns.find(town => town.city === 'tulkarm').updatedAt;
   const freshTowns = await call('/admin/shop/towns', { token: admin.token });
   assert.deepEqual(freshTowns.towns.map(town => town.city), serviceCities.map(item => item.id));
   assert.ok(freshTowns.towns.every(town => town.enabled && town.updatedBy === null && town.updatedAt === null));
   await expectError('/admin/shop/towns', { token: customer.token, body: { city: 'tulkarm', enabled: false } }, 403, 'forbidden');
-  const disabled = await call('/admin/shop/towns', { token: admin.token, body: { city: 'tulkarm', enabled: false } });
+  const disabled = await call('/admin/shop/towns', { token: admin.token, body: { city: 'tulkarm', enabled: false, expectedEnabled: true, expectedUpdatedAt: townRevision(freshTowns) } });
   assert.equal(disabled.town.enabled, false);
   const afterDisable = await call('/admin/shop/towns', { token: admin.token });
   assert.equal(afterDisable.towns.find(town => town.city === 'tulkarm').enabled, false);
@@ -295,8 +300,8 @@ try {
   assert.equal((await call('/shop/merchants', { token: customer.token })).merchants.some(merchant => merchant.id === merchantId), false);
   await expectError(`/shop/merchants/${merchantId}`, { token: customer.token }, 404, 'not_found');
   await expectError(`/orders/${open.id}/shop/again`, { token: customer.token, body: {} }, 409, 'shop_town_closed');
-  await expectError(`/admin/merchants/${adminCreated.merchant.id}`, { token: admin.token, body: { status: 'active' } }, 409, 'shop_town_closed');
-  await call('/admin/shop/towns', { token: admin.token, body: { city: 'tulkarm', enabled: true } });
+  await expectError(applicationPath, await review(applicationPath, { status: 'active' }), 409, 'shop_town_closed');
+  await call('/admin/shop/towns', { token: admin.token, body: { city: 'tulkarm', enabled: true, expectedEnabled: false, expectedUpdatedAt: townRevision(afterDisable) } });
 
   const captainOrderId = await verifyFirstPickup({ owner: adminOwner, admin, driver, merchantId: adminCreated.merchant.id, point: correctedPin, phone: shopPhone });
   insert(`INSERT INTO shop_ledger(book,merchant_id,kind,amount_agorot,note,reference,actor_id,business_ref,created_at)

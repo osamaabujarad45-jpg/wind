@@ -1,5 +1,5 @@
 import { orderPairBlocked } from './pair-blocks.ts';
-import { needAdmin, needStaff, staffActor } from './ops.ts';
+import { needAdmin, needStaff, staffActor, withLockedStaffRead } from './ops.ts';
 import { randomInt } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
 import { isServiceCity, offerRange, poolable, rideSeatDemand, seatsFor, seatsOf, vehicleServices, type Service, type Vehicle } from '../../src/model.ts';
@@ -649,6 +649,12 @@ export class Eligibility {
   }
 }
 
+function nextCoverageVersion(expected: unknown, prior: Row | undefined, fail: Fail) {
+  const version = Number(prior?.version ?? 0);
+  if (expected !== version) fail(409, 'eligibility_changed');
+  return version + 1;
+}
+
 export function registerEligibilityRoutes(route: Register, e: Eligibility, custodyDecided: (order: { id: number; driver_id: number; customer_id: number }, action: 'hold'|'return'|'confirm_return', actorId: number, officeLeg?: boolean) => Promise<void>) {
   const db=e.db, fail=e.fail;
   const admin=(user: Actor)=>{ if (user.role!=='admin') fail(403,'forbidden'); };
@@ -680,14 +686,14 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     if (!d!.enrolled) { await db.run('UPDATE driver_eligibility SET enrolled=1,revision=revision+1 WHERE driver_id=?',user.id); await e.audit(user.id,'cohort_activated',user.id,'Driver opted into measured eligibility protocol'); }
     return {activated:true,driver:await db.one('SELECT * FROM driver_eligibility WHERE driver_id=?',user.id)};
   });
-  route('GET','/api/admin/eligibility',async({user})=>{
-    admin(user); await e.available();
+  route('GET','/api/admin/eligibility',({user})=>withLockedStaffRead(db, { user, fail, duties: ['driver_reviewer'] }, async () => {
+    await e.available();
     return {policy:await db.one('SELECT * FROM eligibility_policy WHERE id=1'),defaults:eligibilityDefaults,
       areas:await db.all('SELECT id,area_key,version,state,services,vehicle_classes,required_permits,valid_from,valid_until,ST_AsGeoJSON(geometry)::jsonb geometry FROM service_areas ORDER BY id DESC LIMIT 200'),
       routes:await db.all('SELECT id,route_key,version,from_area_id,to_area_id,state,services,vehicle_classes,required_permits,valid_from,valid_until FROM route_permissions ORDER BY id DESC LIMIT 200'),
       vehicles:await db.all('SELECT * FROM vehicles ORDER BY id DESC LIMIT 200'),drivers:await db.all('SELECT * FROM driver_eligibility ORDER BY driver_id DESC LIMIT 200'),
       checks:await db.all('SELECT * FROM verification_checks ORDER BY id DESC LIMIT 200')};
-  });
+  }));
   route('POST','/api/admin/eligibility',mutation([],async({user,body})=>{
     admin(user); e.fields(body,['expectedRevision','activated','reason','evidenceRef']);
     const p=await e.lockPolicy(); if (p.revision!==e.int(body.expectedRevision,1)) fail(409,'eligibility_changed');
@@ -697,14 +703,14 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     await db.run('UPDATE eligibility_policy SET revision=revision+1,activated=?,evidence_ref=?,reviewer_id=?,reason=?,reviewed_at=? WHERE id=1',body.activated?1:0,ref,user.id,reason,Date.now());
     await e.audit(user.id,'policy_reviewed',1,reason,ref); return await db.one('SELECT * FROM eligibility_policy WHERE id=1');
   }));
-  const areaFields=['key','state','services','vehicleClasses','requiredPermits','validFrom','validUntil','geometry','reason','evidenceRef'];
+  const areaFields=['key','state','services','vehicleClasses','requiredPermits','validFrom','validUntil','geometry','reason','evidenceRef','expectedVersion'];
   route('POST','/api/admin/eligibility/areas',mutation([],async({user,body})=>{
     admin(user); e.fields(body,areaFields); await e.lockPolicy();
     const key=e.str(body.key,64),state=e.choice(body.state,['approved','suspended']),ss=e.list(body.services,services),vc=e.list(body.vehicleClasses,classes),permits=e.list(body.requiredPermits);
     if (!ss.length || !vc.length) fail(400,'invalid_input');
     const {from,until}=e.validity(body),geometry=await e.geometry(body.geometry),reason=e.reason(body),ref=e.ref(body);
     const prior=await db.one('SELECT version,state FROM service_areas WHERE area_key=? ORDER BY version DESC LIMIT 1',key);
-    const version=(prior ? Number(prior.version) : 0)+1;
+    const version=nextCoverageVersion(body.expectedVersion, prior, fail);
     const r=await db.one(`INSERT INTO service_areas(area_key,version,state,services,vehicle_classes,required_permits,valid_from,valid_until,geometry,reviewer_id,evidence_ref,reason,created_at)
       VALUES(?,?,?,?::jsonb,?::jsonb,?::jsonb,?,?,ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(?),4326)),?,?,?,?) RETURNING id,version`,key,version,state,JSON.stringify(ss),JSON.stringify(vc),JSON.stringify(permits),from,until,geometry,user.id,ref,reason,Date.now());
     const reopeningArea=state==='approved' && prior?.state==='suspended';
@@ -718,7 +724,8 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     const fromId=e.int(body.fromAreaId,1),toId=e.int(body.toAreaId,1);
     if (!ss.length || !vc.length || !await db.one('SELECT a.id FROM service_areas a JOIN service_areas b ON b.id=? WHERE a.id=?',toId,fromId)) fail(400,'invalid_input');
     const {from,until}=e.validity(body),corridor=await e.geometry(body.corridor),reason=e.reason(body),ref=e.ref(body);
-    const version=(await db.one('SELECT COALESCE(MAX(version),0)+1 n FROM route_permissions WHERE route_key=?',key))!.n;
+    const prior=await db.one('SELECT version FROM route_permissions WHERE route_key=? ORDER BY version DESC LIMIT 1',key);
+    const version=nextCoverageVersion(body.expectedVersion, prior, fail);
     const r=await db.one(`INSERT INTO route_permissions(route_key,version,from_area_id,to_area_id,state,services,vehicle_classes,required_permits,valid_from,valid_until,corridor,reviewer_id,evidence_ref,reason,created_at)
       VALUES(?,?,?,?,?,?::jsonb,?::jsonb,?::jsonb,?,?,ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(?),4326)),?,?,?,?) RETURNING id,version`,key,version,fromId,toId,state,JSON.stringify(ss),JSON.stringify(vc),JSON.stringify(permits),from,until,corridor,user.id,ref,reason,Date.now());
     if (state !== 'suspended') await db.run('UPDATE eligibility_policy SET revision=revision+1,activated=0 WHERE id=1');

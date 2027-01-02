@@ -24,7 +24,7 @@ export default function AdminPlaces() {
   const reload = async () => { await (status === 'hidden' ? reloadHidden.current() : list.reload()); };
   const decide = (id: number, action: 'approve' | 'hide') => once(async () => {
     setBusy(`${id}:${action}`); setFailure('');
-    try { await api(`/admin/place-suggestions/${id}/${action}`, action === 'hide' ? { reason: c.placeSuggestReviewReason } : {}); haptic.success(); await reload(); }
+    try { await api(`/admin/place-suggestions/${id}/${action}`, action === 'hide' ? { reason: c.placeSuggestReviewReason, expectedStatus: status } : {}); haptic.success(); await reload(); }
     catch (reason) { haptic.error(); setFailure(err(reason)); }
     finally { setBusy(null); }
   });

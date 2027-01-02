@@ -52,6 +52,35 @@ type Deps = {
   limit: (user: User) => Promise<unknown>;
   tx: <T>(work: () => Promise<T>) => Promise<T>;
 };
+
+async function lockAlertTarget(db: Persistence) {
+  if (db.backend === 'postgres') await db.one("SELECT pg_advisory_xact_lock(hashtextextended('wind:alert_account',0))");
+  return alertTarget(db);
+}
+
+function checkAlertTarget(body: Row, current: Awaited<ReturnType<typeof alertTarget>>, fail: Deps['fail']) {
+  if (body.expectedAccountId !== current.id || body.expectedSource !== current.source) fail(409, 'settings_changed');
+}
+
+function reachableAlertId(state: AlertState, fail: Deps['fail']) {
+  if (state.problem || state.accountId === null) fail(409, 'alert_account_unreachable');
+  return state.accountId;
+}
+
+async function requestedAlertId(db: Persistence, body: Row, fail: Deps['fail']) {
+  if (body.phone === null) return null;
+  const phone = normalizePhone(String(body.phone ?? '')) ?? fail(400, 'invalid_phone');
+  const account = await db.one('SELECT id, role, status FROM users WHERE phone = ?', phone) ?? fail(404, 'alert_account_missing');
+  if (account.role === 'admin') fail(409, 'alert_account_admin');
+  if (account.status !== 'active') fail(409, 'alert_account_inactive');
+  return Number(account.id);
+}
+
+async function storeAlertTarget(db: Persistence, id: number | null) {
+  if (id === null) await db.run('DELETE FROM settings WHERE key = ?', ALERT_SETTING_KEY);
+  else await db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', ALERT_SETTING_KEY, id);
+}
+
 export function registerAlertAccountRoutes(route: Register, { db, fail, needOwner, state, ring, limit, tx }: Deps) {
   route('GET', '/api/admin/alert-account', async ({ user }) => { await needOwner(user); return state(); });
   // A phone number names the account; null takes the Dashboard's choice away.
@@ -59,29 +88,26 @@ export function registerAlertAccountRoutes(route: Register, { db, fail, needOwne
     await needOwner(user);
     await tx(async () => {
       await needOwner(user, true);
-      let id: number | null = null;
-      if (body.phone !== null) {
-        const phone = normalizePhone(String(body.phone ?? '')) ?? fail(400, 'invalid_phone');
-        const account = await db.one('SELECT id, role, status FROM users WHERE phone = ?', phone) ?? fail(404, 'alert_account_missing');
-        if (account.role === 'admin') fail(409, 'alert_account_admin');
-        if (account.status !== 'active') fail(409, 'alert_account_inactive');
-        id = Number(account.id);
-      }
-      const { id: before } = await alertTarget(db);
-      if (id === null) await db.run('DELETE FROM settings WHERE key = ?', ALERT_SETTING_KEY);
-      else await db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', ALERT_SETTING_KEY, id);
+      const current = await lockAlertTarget(db);
+      checkAlertTarget(body, current, fail);
+      const id = await requestedAlertId(db, body, fail);
+      await storeAlertTarget(db, id);
       await db.run("INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'ALERT_ACCOUNT_CHANGED', ?, ?)",
-        user.id, JSON.stringify({ before, after: id }), Date.now());
+        user.id, JSON.stringify({ before: current.id, after: id }), Date.now());
     });
     return state();
   });
   // A real alert, so the owner hears the phone before anyone depends on it.
   route('POST', '/api/admin/alert-account/test', async ({ user }) => {
     await needOwner(user);
-    const current = await state();
-    if (current.problem || current.accountId === null) fail(409, 'alert_account_unreachable');
+    const accountId = reachableAlertId(await state(), fail);
     await limit(user);
-    await tx(async () => { await needOwner(user, true); await ring(current.accountId!); });
+    await tx(async () => {
+      await needOwner(user, true);
+      const target = await lockAlertTarget(db);
+      if (target.id !== accountId) fail(409, 'alert_account_unreachable');
+      await ring(reachableAlertId(await state(), fail));
+    });
     return state();
   });
 }

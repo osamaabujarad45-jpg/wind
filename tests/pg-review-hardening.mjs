@@ -230,7 +230,7 @@ try {
     const path = `/admin/orders/${order.id}/proof-reset`;
     const body = { commandId: randomUUID(), expectedVersion: version, payload: { reason: 'Synthetic recovery proof' } };
     assert.deepEqual(await post(path, support.token, body), { status: 200, body: { ok: true } });
-    const staff = pauseQuery('one', (sql, params) => sql.startsWith('SELECT role,status,staff_role FROM users WHERE id=? FOR ') && params[0] === support.id);
+    const staff = pauseQuery('one', (sql, params) => sql.includes('FROM users WHERE id=? FOR SHARE') && params[0] === support.id);
     const replay = post(path, support.token, body);
     try {
       await atBarrier(staff, replay);

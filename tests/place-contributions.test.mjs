@@ -135,7 +135,7 @@ try {
   assert.equal(db.prepare("SELECT COUNT(*) n FROM place_suggestion_audit WHERE suggestion_id = ? AND action = 'approve'").get(concurrent.suggestion.id).n, 1);
   assert.equal(db.prepare('SELECT status FROM place_suggestions WHERE id = ?').get(concurrent.suggestion.id).status, 'approved');
   // A published place can be taken down; approving it again is a stale decision.
-  await call(`/admin/place-suggestions/${sent.suggestion.id}/hide`, { token: admin, body: { reason: 'Not a public place' } });
+  await call(`/admin/place-suggestions/${sent.suggestion.id}/hide`, { token: admin, body: { reason: 'Not a public place', expectedStatus: 'approved' } });
   assert.ok(!(await search()).some(item => item.name === 'Al-Amal Bakery'), 'hiding clears the overlay at once');
   assert.equal((await call(`/admin/place-suggestions/${sent.suggestion.id}/approve`, { token: admin, body: {}, expect: 409 })).error, 'suggestion_changed');
   await call(`/admin/place-suggestions/${sent.suggestion.id}/hide`, { token: admin, body: { reason: 'x' }, expect: 400 }); // a reason is required
@@ -175,7 +175,7 @@ try {
   for (const allowed of [false, true]) {
     routes.clear();
     registerPlaceContributionRoutes((method, path, handler) => routes.set(`${method} ${path}`, handler), {
-      all: async () => [], one: async () => undefined, run: async () => ({ changes: 0 }), fail: failWith, need: () => {},
+      all: async () => [], one: async () => undefined, run: async () => ({ changes: 0 }), fail: failWith, need: () => {}, needReviewer: async () => {},
       limit: async () => {}, limitKey: id => `k${id}`, contactAllowed: async () => allowed });
     const attempt = routes.get('POST /api/me/place-suggestions')({ user: { id: 9, status: 'active', role: 'customer' }, body: form });
     // Allowed: the gate passes and the stub insert changes nothing, so the handler ends in its 409 race branch.

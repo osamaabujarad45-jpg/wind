@@ -28,10 +28,13 @@ try {
   const pending = await f.account('driver');
   await f.db.run("UPDATE users SET status='pending',approved_at=NULL WHERE id=?", pending.user.id);
   assert.equal((await f.call(`/admin/users/${pending.user.id}/approve`, { token: reviewer.token, body: {} })).status, 'active');
+  assert.equal((await f.other(`/admin/users/${pending.user.id}/approve`, {
+    token: reviewer.token, body: { expectedStatus: 'pending' }, expect: 409,
+  })).error, 'user_changed', 'a reviewer submitting the old queue state receives the conflict');
   const held = await f.book();
   await f.db.run("UPDATE orders SET driver_id=?,status='returning',assigned_at=? WHERE id=?", f.d1.user.id, Date.now(), held.id);
   await f.db.run("UPDATE users SET status='blocked' WHERE id=?", f.d1.user.id);
-  assert.equal((await f.call(`/admin/users/${f.d1.user.id}/approve`, { token: f.admin.token, body: { recovery: 'return' }, expect: 409 })).error, 'carrying_parcels');
+  assert.equal((await f.call(`/admin/users/${f.d1.user.id}/approve`, { token: f.admin.token, body: { recovery: 'return', expectedStatus: 'blocked' }, expect: 409 })).error, 'carrying_parcels');
   assert.equal((await f.db.one('SELECT status FROM users WHERE id=?', f.d1.user.id)).status, 'blocked');
   const cancellable = await f.book(), cancelPath = `/orders/${cancellable.id}/cancel`;
   const reviewPath = `/admin/users/${f.customer.user.id}/shop-review`;

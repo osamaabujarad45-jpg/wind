@@ -30,7 +30,7 @@ import { codGoodsMinor, codGoodsMinorBatch, createPayments, orderPaymentSettleme
 import { activeMarket } from '../src/market-pack.ts';
 import { validateOrderPaymentRail, type PaymentRailId } from '../src/payment-rails.ts';
 import { adminRequestAllowed, privateAdminEnabled, suppressAdminPush } from './domain/owner-control.ts';
-import { lockStaffRow, needAdmin, needStaff, Ops, registerOpsRoutes, staffActor, staffRoleOf } from './domain/ops.ts';
+import { lockStaffRow, needAdmin, needStaff, Ops, registerOpsRoutes, staffActor, staffRoleOf, withLockedStaffRead } from './domain/ops.ts';
 import { isUrgentPushKind, NativePush, nativePushAvailable, nativeSuppression, registerNativePushRoutes } from './domain/native-push.ts';
 import { Realtime, registerRealtimeRoutes } from './domain/realtime.ts';
 import { EntraUnavailableError, entraConfig, registerEntraRoutes, verifyEntraIdToken } from './domain/entra.ts';
@@ -2005,16 +2005,18 @@ route('POST', '/api/auth/logout', async ({ user, req }) => {
 });
 route('GET', '/api/me', async ({ user, query, req }) => {
   const token = bearer(req);
-  if (!accountModes) return me(user, query.get('payroll') === '1', token && sha(token), true);
+  if (query.get('payroll') === '1') return withLockedStaffRead(persistence, { user, fail, duties: [] },
+    () => me(user, true, token && sha(token), true));
+  if (!accountModes) return me(user, false, token && sha(token), true);
   const sessionHash = sha(token!);
   // Request authentication already ran for this GET; only the launch reset needs the write lock and re-read.
   if (user.accountMode !== 'captain' || query.get('launch') !== '1')
-    return me(user, query.get('payroll') === '1', sessionHash, true);
+    return me(user, false, sessionHash, true);
   return writeTransaction(async () => {
     const locked = await authenticate(req, false) ?? fail(401, 'unauthorized');
     if (locked.accountMode === 'captain')
       await setCaptainOffline(persistence, locked.id, await captainOfflineReason(persistence, locked.id, sessionHash, Date.now(), true));
-    return me(locked, query.get('payroll') === '1', sessionHash, true);
+    return me(locked, false, sessionHash, true);
   });
 });
 
@@ -2463,7 +2465,10 @@ const adminPromos = 'SELECT * FROM promo_codes WHERE id NOT IN (SELECT promo_id 
 const promoRow = async (p: Row) => ({ id: p.id, code: p.code, amount: p.amount, maxUses: p.max_uses, uses: (await one(promoUses, p.id))!.n,
   services: p.service_lines?.split(',') ?? null, expiresAt: p.expires_at, firstOrderOnly: !!p.first_order_only, active: !!p.active,
   live: !!p.active && p.expires_at > Date.now() });
-route('GET', '/api/admin/promos', async ({ user }) => { need(user, 'admin'); return (await Promise.all((await all(adminPromos)).map(promoRow))); });
+route('GET', '/api/admin/promos', async ({ user }) => {
+  needStaff(await staffActor(persistence, user), fail, 'finance');
+  return Promise.all((await all(adminPromos)).map(promoRow));
+});
 route('POST', '/api/admin/promos', async ({ user, body }) => {
   need(user, 'admin');
   needStaff(await staffActor(persistence, user), fail, 'finance');
@@ -4858,6 +4863,99 @@ const shopDeps: ShopDeps = { db: persistence, need, needActive, fail, text, book
   },
   flushPush, journal: postShopJournal, refundJournal: refund => ledger.postShopRefund(refund),
   driverCommand: (user, id, body, apply) => driverCommand(user, id, body, apply), safetyFree, profileModes: accountModes };
+async function readShopTownRevision(city: string) {
+  // The town defaults are materialized together, so serialize switches before reading any town.
+  if (persistence.backend === 'postgres') await one("SELECT pg_advisory_xact_lock(hashtextextended('wind:shop_towns',0))");
+  const town = await one('SELECT enabled, updated_at FROM shop_towns WHERE city = ?', city);
+  if (town) return { enabled: Boolean(town.enabled), updatedAt: Number(town.updated_at) };
+  const configured = process.env.WIND_SHOP_TOWN?.trim();
+  return { enabled: !configured || configured === city, updatedAt: null };
+}
+
+async function checkShopTownEdit(body: Row) {
+  if (!shopDeps.enabled() || !(await shopTables(persistence))) fail(409, 'service_unavailable');
+  if (!isServiceCity(body.city) || typeof body.enabled !== 'boolean') fail(400, 'invalid_input');
+  const current = await readShopTownRevision(body.city);
+  if (body.expectedEnabled !== current.enabled || body.expectedUpdatedAt !== current.updatedAt) fail(409, 'settings_changed');
+}
+
+// These queues and the town switch share the owner's policy at the HTTP boundary.
+const shopDecisionPath = /^\/api\/admin\/merchants\/\d+(?:\/(?:reject|identity))?$/;
+const adminReadDuties = new Map<string, string[] | null>([
+  ['/api/admin/shop/towns', []],
+  ['/api/admin/merchants', ['finance']],
+  ['/api/admin/shop/attention', ['support', 'dispatcher']],
+  ['/api/admin/users', null],
+  ['/api/admin/stats', null],
+  ['/api/admin/subscriptions', ['finance']],
+  ['/api/admin/promos', ['finance']],
+  ['/api/admin/alert-account', []],
+  ['/api/admin/place-suggestions', ['support']],
+  ['/api/admin/disputes', ['support', 'finance']],
+  ['/api/admin/incidents', ['support']],
+  ['/api/admin/cash', ['finance']],
+  ['/api/admin/cash/pending', ['finance']],
+  ['/api/admin/intake', ['support', 'safety']],
+  ['/api/admin/office', null],
+  ['/api/admin/outbox/review', []],
+  ['/api/admin/pilot-metrics', null],
+  ['/api/admin/place-withdrawals', null],
+  ['/api/admin/routing', null],
+  ['/api/admin/runtime', null],
+  ['/api/admin/support', ['support']],
+  ['/api/admin/support/tags', ['support']],
+  ['/api/admin/treasury/summary', ['finance']],
+  ['/api/admin/treasury/export', ['finance']],
+  ['/api/admin/owner-money', ['finance']],
+  ['/api/admin/owner-money/export', ['finance']],
+]);
+const adminReadPatterns: [RegExp, string[] | null][] = [
+  [/^\/api\/admin\/merchants\/\d+\/statement$/, ['finance']],
+  [/^\/api\/admin\/users\/\d+\/shop-review$/, ['support']],
+  [/^\/api\/admin\/driver-docs\/\d+$/, ['driver_reviewer']],
+  [/^\/api\/admin\/orders\/\d+\/assignable-drivers$/, ['dispatcher']],
+  [/^\/api\/admin\/cash\/\d+\/adjustments$/, ['finance']],
+  [/^\/api\/admin\/cash\/commands\/[^/]+$/, null],
+  [/^\/api\/admin\/incidents\/\d+\/timeline$/, ['support']],
+  [/^\/api\/admin\/orders\/\d+\/office$/, null],
+  [/^\/api\/admin\/support\/\d+$/, ['support']],
+];
+const snapshotReadPaths = new Set([
+  '/api/admin/stats',
+  '/api/admin/treasury/summary',
+  '/api/admin/treasury/export',
+  '/api/admin/owner-money',
+  '/api/admin/owner-money/export',
+]);
+const adminReadScope = (path: string, query: URLSearchParams) => {
+  if (path === '/api/admin/merchants' && ['pending', 'rejected'].includes(query.get('status') ?? '')) return [];
+  return adminReadDuties.has(path) ? adminReadDuties.get(path) : adminReadPatterns.find(([pattern]) => pattern.test(path))?.[1];
+};
+
+function hasMerchantVersionGuard(body: Row, verifyPayout: boolean) {
+  if (Number.isSafeInteger(body.expectedUpdatedAt)) return true;
+  return verifyPayout && body.expectedTermsVersion !== undefined;
+}
+
+async function invokeShopAdminWrite(path: string, ctx: Parameters<Handler>[0], handler: Handler) {
+  const verifyPayout = /^\/api\/admin\/merchants\/\d+$/.test(path) && ctx.body?.verifyPayout === true;
+  return writeTransaction(async () => {
+    needStaff(await staffActor(persistence, ctx.user, true), fail, ...(verifyPayout ? ['finance'] : []));
+    if (path === '/api/admin/shop/towns') await checkShopTownEdit(ctx.body);
+    else if (!hasMerchantVersionGuard(ctx.body, verifyPayout)) fail(409, 'settings_changed');
+    return handler(ctx);
+  });
+}
+
+async function invokeAdminRoute(path: string, ctx: Parameters<Handler>[0], handler: Handler) {
+  const townSwitch = path === '/api/admin/shop/towns';
+  const shopEdit = townSwitch || shopDecisionPath.test(path);
+  if (shopEdit && ctx.req.method === 'POST') return invokeShopAdminWrite(path, ctx, handler);
+  const duties = adminReadScope(path, ctx.query);
+  if (ctx.req.method === 'GET' && duties !== undefined) return withLockedStaffRead(persistence,
+    { user: ctx.user, fail, duties, snapshot: snapshotReadPaths.has(path) }, async () => handler(ctx));
+  return handler(ctx);
+}
 const shop = registerShop(route, shopDeps);
 /** One pass of the shop timers; the server runs it each minute and tests call it with a chosen time. */
 export const shopSweep = (now = Date.now()) => shop.sweep(now);
@@ -5663,6 +5761,7 @@ registerPlaceIndexRoutes(route, { fail, limit: readRateLimit, limitKey: id => id
   withdrawals: () => activePlaceWithdrawals({ all }) });
 registerPlaceLinkRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('place-link', id) });
 registerPlaceContributionRoutes(route, { all, one, run, fail, need, limit, limitKey: id => identityKey('place-contribution', id),
+  needReviewer: async (user, lock) => needStaff(await staffActor(persistence, user, lock), fail, 'support'),
   contactAllowed: async id => { const row = await one('SELECT * FROM users WHERE id = ?', id); return !!row && Boolean(await contactAllowed(row)); },
   transaction: work => persistence.backend === 'sqlite' && !persistence.inTransaction ? persistence.sqliteModeWrite(work) : work() });
 registerPlaceWithdrawalRoutes(route, { all, one, run, fail, need,
@@ -6175,7 +6274,6 @@ let sqliteOrderStatsCache: {
   arrivals: { onTime: number; total: number };
 } | null = null;
 route('GET', '/api/admin/stats', async ({ user }) => {
-  need(user, 'admin');
   // Calendar days in server local time (set TZ), built with setDate so DST changes don't shift the buckets.
   const start = new Date();
   start.setHours(0, 0, 0, 0);
@@ -6314,9 +6412,15 @@ async function captainsWithoutPapers() {
 }
 route('GET', '/api/admin/users', async ({ user, query }) => {
   need(user, 'admin');
+  const actor = await staffActor(persistence, user);
+  const queue = query.get('review') === 'captains';
+  if (queue || query.get('papers') === 'missing') needStaff(actor, fail, 'driver_reviewer');
+  else if (query.get('role') === 'driver') needStaff(actor, fail, 'support', 'driver_reviewer');
+  else needStaff(actor, fail, 'support');
+  const reviewer = ['platform_admin', 'driver_reviewer'].includes(staffRoleOf(actor) ?? '');
   // A number pasted from WhatsApp (+970...) or typed in Arabic digits finds the account stored as 05...
   const typed = query.get('q') ?? '', escaped = (normalizePhone(typed) ?? latinDigits(typed)).replace(/[\\%_]/g, '\\$&');
-  const role = query.get('role'), q = `%${escaped}%`;
+  const role = queue ? 'driver' : query.get('role'), q = `%${escaped}%`;
   const search = ['name','phone','email'].map(column => `${column} ${persistence.backend === 'postgres' ? "ILIKE ? ESCAPE '\\'" : "LIKE ? ESCAPE '\\'"}`).join(' OR ');
   if (accountModes) {
     // Captains who could not work if papers became a rule (the "No papers" tab).
@@ -6325,12 +6429,12 @@ route('GET', '/api/admin/users', async ({ user, query }) => {
     const rows = await all(`SELECT u.*, p.vehicle AS application_vehicle, p.plate AS application_plate,
       p.state AS profile_state, p.revision AS profile_revision, p.application_id
       FROM users u LEFT JOIN captain_profiles p ON p.user_id = u.id
-      WHERE (? IS NULL OR u.role = ? OR (? = 'driver' AND u.role = 'customer' AND u.status = 'active' AND p.state = 'under_review'))
+      WHERE (? IS NULL OR u.role = ? ${reviewer ? "OR (? = 'driver' AND u.role = 'customer' AND u.status = 'active' AND p.state = 'under_review')" : ''})
         AND (${search}) AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%' ${noPapers ? `AND u.id IN (${noPapers.join(',')})` : ''}
-      ORDER BY (u.status = 'pending' OR u.captain_state = 'review' OR p.state = 'under_review') DESC, u.id DESC LIMIT 200`, role, role, role, q, q, q);
-    const applications = await applicationsOf(persistence, rows.map(row => Number(row.id)));
+      ORDER BY ${reviewer ? "(u.status = 'pending' OR u.captain_state = 'review' OR p.state = 'under_review')" : "(u.status = 'pending')"} DESC, u.id DESC LIMIT 200`, role, role, ...(reviewer ? [role] : []), q, q, q);
+    const applications = reviewer ? await applicationsOf(persistence, rows.map(row => Number(row.id))) : new Map();
     return Promise.all(rows.map(async row => {
-      const waiting = row.status === 'active' && (row.profile_state === 'under_review' || row.profile_state === 'review');
+      const waiting = reviewer && row.status === 'active' && (row.profile_state === 'under_review' || row.profile_state === 'review');
       const application = waiting && row.role === 'customer' && role === 'driver';
       const projected = await toUser(application ? { ...row, role: 'driver', status: 'pending', approved_at: null,
         vehicle: row.application_vehicle, plate: row.application_plate } : waiting && row.role === 'driver' ? { ...row, status: 'pending' } : row);
@@ -6610,6 +6714,14 @@ registerBlockReviewRoutes(route, async ({ user, params, body }) => {
 });
 route('POST', '/api/admin/users/:id', editUser); // existing clients
 route('PATCH', '/api/admin/users/:id', editUser);
+function needLegacyApproval(actor: Awaited<ReturnType<typeof staffActor>>, target: Row, expectedStatus: unknown) {
+  if (target.role === 'driver') {
+    if (expectedStatus !== undefined && expectedStatus !== target.status) fail(409, 'user_changed');
+    if (target.status === 'pending') return;
+  }
+  needStaff(actor, fail);
+}
+
 route('POST', '/api/admin/users/:id/approve', async ({ user, params, body }) => {
   need(user, 'admin');
   needStaff(await staffActor(persistence, user), fail, 'driver_reviewer');
@@ -6623,24 +6735,31 @@ route('POST', '/api/admin/users/:id/approve', async ({ user, params, body }) => 
       fail(409, 'cannot_change_admin');
     }
     const target = (await one(`SELECT * FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, Number(params[0]))) ?? fail(404, 'not_found');
-    if (!accountModes && (target.role !== 'driver' || target.status !== 'pending')) needStaff(actor, fail);
+    if (!accountModes) needLegacyApproval(actor, target, body.expectedStatus);
     if (target.role === 'admin') fail(409, 'cannot_change_admin');
     if (accountModes) {
-      const profile = await one('SELECT state, revision, application_id, vehicle, plate FROM captain_profiles WHERE user_id = ?', target.id);
+      const profile = await one(`SELECT state, revision, application_id, vehicle, plate FROM captain_profiles WHERE user_id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, target.id);
       const eligible = !!profile && target.status === 'active' && (target.role === 'customer' && profile.state === 'under_review'
         || target.role === 'driver' && target.captain_state === 'review' && profile.state === 'review');
-      if (!eligible || profile.application_id !== body.expectedApplicationId || profile.revision !== body.expectedRevision
+      if (!eligible || profile.application_id !== body.expectedApplicationId || Number(profile.revision) !== body.expectedRevision
           || profile.state !== body.expectedState) fail(409, 'user_changed');
       const approvedAt = Date.now();
       await run(`UPDATE users SET role = 'driver', captain_state = 'active', vehicle = ?, plate = ?, approved_at = ? WHERE id = ?`,
         profile!.vehicle, profile!.plate, approvedAt, target.id);
       await run("UPDATE captain_profiles SET state = 'approved', approved_at = ?, revision = revision + 1 WHERE user_id = ?", approvedAt, target.id);
-      await run(`INSERT INTO security_events(actor_id, action, detail, created_at) VALUES (?,'USER_APPROVED',?,?)`, user.id,
+      await run(`INSERT INTO security_events(actor_id, action, detail, created_at) VALUES (?,'USER_APPROVED',?,?)`, actor.id,
         JSON.stringify({ targetId: target.id, role: 'driver', from: profile!.state }), approvedAt);
       await queuePush([target.id], 'approved', 0, '/profiles');
       await persistence.exec('COMMIT');
       return toUser((await one('SELECT * FROM users WHERE id = ?', target.id))!);
     }
+    // The legacy empty request represents an approval of a pending captain. Only an explicit
+    // review of a blocked account may clear a block. An old empty replay of an approval is harmless.
+    if (body.expectedStatus === undefined && target.role === 'driver' && target.status === 'active') {
+      await persistence.exec('COMMIT');
+      return toUser(target);
+    }
+    if (target.status !== (body.expectedStatus ?? 'pending')) fail(409, 'user_changed');
     // Unblocking a courier must not skip what blocking enforces. The admin users screen sends
     // this route to clear a block, so without this check a blocked driver holding parcels came
     // back to 'active' in one call, bypassing the carrying_parcels guard in editUser.
@@ -6653,7 +6772,7 @@ route('POST', '/api/admin/users/:id/approve', async ({ user, params, body }) => 
     (await run("UPDATE users SET status = 'active', approved_at = COALESCE(approved_at, ?) WHERE id = ?", Date.now(), target.id));
     // This route also unblocks customers: the row says what changed, not that a driver was approved.
     (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'USER_APPROVED', ?, ?)`,
-      user.id, JSON.stringify({ targetId: target.id, role: target.role, from: target.status }), Date.now()));
+      actor.id, JSON.stringify({ targetId: target.id, role: target.role, from: target.status }), Date.now()));
     if (target.role === 'driver' && target.status !== 'active') await queuePush([target.id], 'approved', 0, '/driver');
     (await persistence.exec('COMMIT'));
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
@@ -6750,6 +6869,7 @@ route('POST', '/api/admin/users/:id/identity-check', async ({ user, params, body
 
 route('GET', '/api/admin/subscriptions', async ({ user }) => {
   need(user, 'admin');
+  needStaff(await staffActor(persistence, user), fail, 'finance');
   return (await all(`SELECT s.*, u.name user_name, u.phone user_phone FROM subscriptions s JOIN users u ON u.id = s.user_id
     ORDER BY s.status = 'pending' DESC, s.id DESC LIMIT 200`)).map(toSubscription);
 });
@@ -6758,15 +6878,17 @@ route('POST', '/api/admin/subscriptions/:id', async ({ user, params, body }) => 
   need(user, 'admin');
   needStaff(await staffActor(persistence, user), fail, 'finance');
   // T22: the decision reads, checks and writes inside one transaction with a status predicate on the
-  // update, so a concurrent activate/reject race has exactly one outcome; the loser is already_decided.
+  // update, so a concurrent activate/reject race has exactly one outcome.
   return (await persistence.atomic({ purpose: 'admin_subscription_decision' }, async () => {
     (await persistence.exec('BEGIN IMMEDIATE'));
     try {
-      needStaff(await staffActor(persistence, user, true), fail, 'finance');
+      const actor = await staffActor(persistence, user, true);
+      needStaff(actor, fail, 'finance');
       const sub = (await one('SELECT * FROM subscriptions WHERE id = ?', Number(params[0]))) ?? fail(404, 'not_found');
       if (sub.status !== 'pending') fail(409, 'subscription_decided');
       if (body.action === 'activate') {
-        const target = (await one('SELECT id, role, status, approved_at, captain_state FROM users WHERE id = ?', sub.user_id))!;
+        const target = await one(`SELECT id, role, status, approved_at, captain_state FROM users WHERE id = ? AND role <> 'admin'${persistence.backend === 'postgres' ? ' FOR SHARE' : ''}`, sub.user_id);
+        if (!target || target.status !== 'active') fail(409, 'invalid_action');
         const eligible = subscriptionAdminEligibility(
           String(sub.plan),
           { role: String(target.role), status: String(target.status) },
@@ -6783,7 +6905,7 @@ route('POST', '/api/admin/subscriptions/:id', async ({ user, params, body }) => 
       }
       else fail(400, 'invalid_action');
       (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'SUBSCRIPTION_DECIDED', ?, ?)`,
-        user.id, JSON.stringify({ subscriptionId: sub.id, decision: body.action, ...(body.action === 'activate' && { tender: 'cash', amount: Number(sub.price) }) }), Date.now()));
+        actor.id, JSON.stringify({ subscriptionId: sub.id, decision: body.action, ...(body.action === 'activate' && { tender: 'cash', amount: Number(sub.price) }) }), Date.now()));
       const holder = (await one('SELECT role FROM users WHERE id = ?', sub.user_id))!;
       await queuePush([sub.user_id], 'plan', 0, holder.role === 'driver' ? '/driver/account' : '/account');
       (await persistence.exec('COMMIT'));
@@ -6794,18 +6916,16 @@ route('POST', '/api/admin/subscriptions/:id', async ({ user, params, body }) => 
 
 route('POST', '/api/admin/settings', async ({ user, query, body: { expected, ...body } }) => {
   need(user, 'admin');
-  needStaff(await staffActor(persistence, user), fail, 'finance');
+  needStaff(await staffActor(persistence, user), fail);
   const payroll = query.get('payroll') === '1';
-  if (Object.hasOwn(body, 'pickupPayPerKm')) {
-    if (!payroll) fail(400, 'invalid_setting');
-    needStaff(await staffActor(persistence, user), fail, 'finance');
-  }
+  if (Object.hasOwn(body, 'pickupPayPerKm') && !payroll) fail(400, 'invalid_setting');
   // `expected` is the value each changed key had when this admin's review was built. If the stored value has moved
   // since, another admin saved first: refuse, so a review is never written over a change it did not show.
-  // Clients that predate it send no `expected` and keep the old behaviour.
   if (expected !== undefined && (!expected || typeof expected !== 'object' || Array.isArray(expected))) fail(400, 'invalid_setting');
-  for (const key of Object.keys(expected ?? {})) if (!(key in body)) fail(400, 'invalid_setting');
-  if (expected !== undefined) for (const key of Object.keys(body)) if (!(key in expected)) fail(400, 'invalid_setting');
+  for (const [key, value] of Object.entries(expected ?? {})) {
+    if (!Object.hasOwn(body, key) || typeof value !== 'number' || !Number.isFinite(value)) fail(400, 'invalid_setting');
+  }
+  if (expected !== undefined) for (const key of Object.keys(body)) if (!Object.hasOwn(expected, key)) fail(400, 'invalid_setting');
   for (const [key, value] of Object.entries(body)) {
     if (key === 'pickupPayPerKm' && typeof value !== 'number' && !(typeof value === 'string' && value.trim()))
       fail(400, 'invalid_setting:pickupPayPerKm');
@@ -6817,7 +6937,8 @@ route('POST', '/api/admin/settings', async ({ user, query, body: { expected, ...
   if (bad) fail(400, `invalid_setting:${bad}`);
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
-    needStaff(await staffActor(persistence, user, true), fail, 'finance');
+    const actor = await staffActor(persistence, user, true);
+    needStaff(actor, fail);
     // Serialize saves before the snapshot, including keys that have no stored row yet.
     if (persistence.backend === 'postgres') await one("SELECT pg_advisory_xact_lock(hashtextextended('wind:admin_settings',0))");
     const previous = await settings();
@@ -6832,13 +6953,15 @@ route('POST', '/api/admin/settings', async ({ user, query, body: { expected, ...
     const next = { ...previous, ...Object.fromEntries(Object.entries(body).map(([k, v]) => [k, Number(v)])) } as Settings;
     // Only a save that touches either value is refused, so other settings stay editable while an old pair is fixed.
     if (enabledServices.includes('shop') && ('orderCashCeiling' in body || 'driverCashCap' in body) && next.orderCashCeiling > next.driverCashCap) fail(409, 'ceiling_above_cap');
-    for (const [key, value] of Object.entries(body)) (await run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, Number(value)));
-    (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'SETTINGS_UPDATED', ?, ?)`,
-      user.id, JSON.stringify({ changes }), Date.now()));
+    if (expected === undefined && Object.keys(changes).length) fail(409, 'settings_changed');
+    for (const [key, value] of Object.entries(changes))
+      await run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value.new);
+    if (Object.keys(changes).length) await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'SETTINGS_UPDATED', ?, ?)`,
+      actor.id, JSON.stringify({ changes }), Date.now());
     (await persistence.exec('COMMIT'));
+    const result = settingsResponse(next, payroll);
+    return payroll ? result : result.settings;
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
-  const result = settingsResponse(await settings(), payroll);
-  return payroll ? result : result.settings;
 });
 
 // Additive protocol; installed-client snapshots keep their frozen response shapes.
@@ -7105,7 +7228,8 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         // An installed booking may be measured by an operator; it cannot assert its own verified load.
         await eligibility.available(); fail(409, 'operator_order_assessment_required');
       }
-      const result = await match.handler({ user: user!, body, params: match.m!.slice(1), query: url.searchParams, req });
+      const ctx = { user: user!, body, params: match.m!.slice(1), query: url.searchParams, req };
+      const result = await (url.pathname.startsWith('/api/admin/') ? invokeAdminRoute(url.pathname, ctx, match.handler) : match.handler(ctx));
       if (boundary) await persistence.exec('COMMIT');
       return result;
       } catch (error) { if (boundary) return persistence.rollbackAfterError(error); throw error; }

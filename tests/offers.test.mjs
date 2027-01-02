@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // Driver offers (SPEC-driver-offers.md): smart recommended price, driver-named prices, customer choice, price rating.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -115,7 +116,7 @@ try {
 
   // A lowered cash ceiling hides only the now-unacceptable price on both customer reads.
   const originalOffers = (await call(`/orders/${order.id}`, { token: customer.token })).offers;
-  const setCeiling = value => call('/admin/settings', { token: admin.token, body: { orderCashCeiling: value } });
+  const setCeiling = value => saveAdminSettings(call, admin.token, { orderCashCeiling: value });
   try {
     await setCeiling(rec.price - 2);
     const inLimit = originalOffers.filter(o => o.driverId === rami.user.id);
@@ -128,7 +129,7 @@ try {
   assert.deepEqual((await call(`/orders/${order.id}`, { token: customer.token })).offers, originalOffers, 'same live offer and revision restored');
 
   // Captain cap includes the current rate and the current cash exposure, including only confirmed handovers.
-  const setCap = driverCashCap => call('/admin/settings', { token: admin.token, body: { driverCashCap } });
+  const setCap = driverCashCap => saveAdminSettings(call, admin.token, { driverCashCap });
   const ramiCap = commissionOn(rec.price - 2, s.commission);
   const ramiOffer = originalOffers.filter(o => o.driverId === rami.user.id);
   const proOffer = originalOffers.filter(o => o.driverId === sami.user.id);

@@ -11,8 +11,8 @@ import { city, isCity, isolate, ltr, type Merchant, type Subscription, type User
 import { useFormat } from '../../parts';
 import { useSession } from '../../session';
 import { useOnce } from '../../use-once';
-import { Button, confirm, Empty, ErrorText, Field, fill, haptic, Header, Loading, Row, Screen, Txt, useCopy } from '../../ui';
-import { SkeletonList } from '../../wind-kit';
+import { Button, confirm, Empty, Field, fill, haptic, Header, Loading, Row, Screen, Txt, useCopy } from '../../ui';
+import { Banner, SkeletonList } from '../../wind-kit';
 
 export default function Approvals() {
   const { c, err, money, language, rtl } = useCopy();
@@ -21,7 +21,7 @@ export default function Approvals() {
   const shop = !!me?.capabilities?.enabledServices?.includes('shop');
   const columns = useAdminColumns();
   const decisionRow = { flexWrap: 'wrap', alignItems: columns ? 'center' : 'flex-start' } as const;
-  const drivers = useApi<User[]>('/admin/users?q=&role=driver', 30_000);
+  const drivers = useApi<User[]>('/admin/users?q=&role=driver&review=captains', 30_000);
   const plans = useApi<Subscription[]>('/admin/subscriptions', 30_000);
   const shops = useApi<{ merchants: Merchant[] }>(shop ? '/admin/merchants?status=pending' : null, 30_000);
   const placeSuggestions = useApi<{ suggestions: { id: number }[] }>('/admin/place-suggestions?status=pending', 30_000);
@@ -29,8 +29,8 @@ export default function Approvals() {
   const list = useRef<ScrollView>(null);
   const once = useOnce();
   const [busy, setBusy] = useState<string | null>(null);
-  const [failure, setFailure] = useState('');
-  const [declining, setDeclining] = useState<{ id: number; reason: string } | null>(null); // one refusal is written at a time
+  const [failure, setFailure] = useState<unknown>(null);
+  const [declining, setDeclining] = useState<{ id: number; reason: string; approval: NonNullable<User['captainApproval']> } | null>(null);
 
   // Oldest request first: whoever has waited longest is answered first.
   const waitingDrivers = (drivers.data ?? []).filter(u => u.status === 'pending').sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
@@ -55,18 +55,24 @@ export default function Approvals() {
 
   const decide = (key: string, path: string, body: object) => once(async () => {
     if (busy) return;
-    setBusy(key); setFailure('');
+    setBusy(key); setFailure(null);
     try { await api(path, body); haptic.success(); setDeclining(null); }
-    catch (e) { haptic.error(); setFailure(err(e)); list.current?.scrollTo({ y: 0 }); } // another admin may have decided it first: the reload shows what happened
+    catch (e) {
+      haptic.error();
+      setFailure(e);
+      setDeclining(null);
+      list.current?.scrollTo({ y: 0 });
+    }
     finally { await reload(); setBusy(null); }
   });
   const approveDriver = (u: User) => confirm(fill(c.approvalConfirm, { name: isolate(u.name) }),
     () => void decide(`driver${u.id}`, `/admin/users/${u.id}/approve`, u.captainApproval
-      ? { expectedApplicationId: u.captainApproval.applicationId, expectedRevision: u.captainApproval.revision, expectedState: u.captainApproval.state } : {}), c.approve, c.cancel, false);
+      ? { expectedApplicationId: u.captainApproval.applicationId, expectedRevision: u.captainApproval.revision, expectedState: u.captainApproval.state } : { expectedStatus: u.status }), c.approve, c.cancel, false);
   // A refusal says why, and the applicant reads it in their support conversation; they can apply again at once.
   const declineDriver = (u: User) => {
-    const approval = u.captainApproval, reason = declining?.reason.trim();
-    if (!approval || !reason) return;
+    if (declining?.id !== u.id) return;
+    const { approval } = declining, reason = declining.reason.trim();
+    if (!reason) return;
     confirm(`${c.reject}: ${isolate(u.name)}${rtl ? '\u061F' : '?'}`, () => void decide(`decline${u.id}`, `/admin/users/${u.id}/decline`,
       { reason, expectedApplicationId: approval.applicationId, expectedRevision: approval.revision }), c.reject, c.cancel);
   };
@@ -76,11 +82,12 @@ export default function Approvals() {
     () => void decide(`plan${s.id}${action}`, `/admin/subscriptions/${s.id}`, { action }), action === 'activate' ? c.activate : c.reject, c.cancel, action === 'reject');
 
   const total = waitingDrivers.length + waitingPlans.length + waitingShops.length + waitingPlaces.length;
+  const problem = failure || loadError || shopError || placesError;
   return <Screen onRefresh={reload} scrollRef={list}>
     {/* Plans has no phone tab: its link stays here whatever is pending */}
     <Header title={c.approvalsTitle} />
     <AdminActions><Button title={c.approvalsAllPlans} variant="ghost" size="sm" onPress={() => router.navigate('/admin/subscriptions')} /></AdminActions>
-    <ErrorText>{failure || (loadError ? err(loadError) : shopError ? err(shopError) : placesError ? err(placesError) : '')}</ErrorText>
+    {!!problem && <Banner icon="alert-circle-outline" tone="problem" role="alert" text={err(problem)} />}
     {(!anyLoaded && !ready) || (total === 0 && (!ready || !shopSettled || !placesSettled || !!shopError || !!placesError)) ? ((loadError || shopError || placesError) ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : total === 0 ? <Empty icon="checkmark-done-outline" title={c.approvalsNone} /> : <View style={{ gap: 8 }}>
       {waitingDrivers.length > 0 && <>
         <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
@@ -102,11 +109,11 @@ export default function Approvals() {
             <AdminActions>
               <Button title={c.approve} size="sm" label={`${c.approve}: ${u.name}`} loading={busy === `driver${u.id}`} disabled={!!busy} onPress={() => approveDriver(u)} />
               {u.captainApproval?.state === 'under_review' && declining?.id !== u.id && <Button title={c.reject} size="sm" label={`${c.reject}: ${u.name}`} variant="danger" disabled={!!busy}
-                onPress={() => setDeclining({ id: u.id, reason: '' })} />}
+                onPress={() => setDeclining({ id: u.id, reason: '', approval: u.captainApproval! })} />}
             </AdminActions>
           </Row>
           {declining?.id === u.id && <AdminFields>
-            <Field label={c.proofResetReason} hint={c.declineReasonNote} value={declining.reason} maxLength={500} disabled={!!busy} onChangeText={reason => setDeclining({ id: u.id, reason })} />
+            <Field label={c.proofResetReason} hint={c.declineReasonNote} value={declining.reason} maxLength={500} disabled={!!busy} onChangeText={reason => setDeclining({ ...declining, reason })} />
             <AdminActions>
               <Button title={c.reject} size="sm" label={`${c.reject}: ${u.name}`} variant="danger" loading={busy === `decline${u.id}`} disabled={!!busy || declining.reason.trim().length < 5} hint={busy ? undefined : c.proofResetReason}
                 onPress={() => declineDriver(u)} />

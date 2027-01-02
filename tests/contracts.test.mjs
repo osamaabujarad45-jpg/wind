@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // WP01 installed-client baseline. Uses only a fresh temporary SQLite database and loopback HTTP.
 // Update fixtures deliberately with --record, review the diff, then run again without --record.
 import assert from 'node:assert/strict';
@@ -131,11 +132,11 @@ try {
   await exchange('foreign-order', 'foreign-customer', `/orders/${first.id}`, { token: foreign.token, expect: 404 });
   await exchange('job-card', 'driver', `/orders/${first.id}`, { token: driver.token });
   await exchange('admin-order', 'admin', `/orders/${first.id}`, { token: admin.token });
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 21 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 21 });
   assert.equal((await exchange('booking-replay-after-price-change', 'customer', '/orders', { token: customer.token, body: booking })).id, first.id);
   await exchange('booking-changed-payload', 'customer', '/orders', { token: customer.token, body: { ...booking, detail: 'Changed box' }, expect: 409 });
   await exchange('price-changed', 'customer', '/orders', { token: customer.token, body: { ...input, requestId: randomUUID() }, expect: 409 });
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 20 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 20 });
   let order = await transition('accept', 'driver', first, `/jobs/${first.id}/accept`, { token: driver.token, body: {} }, 'assigned');
   assert.equal(order.handoverCode, null);
   await exchange('stale-location', 'driver', '/location', { token: driver.token, body: { latitude: 31.9038, longitude: 35.2034, age: 61000 } });
@@ -230,13 +231,13 @@ try {
   const partnerQuote = await exchange('partner-quote', 'partner', '/partner/quotes', { partnerKey, body: input });
   const partnerBody = { ...input, externalRef: 'wp01:synthetic:external-reference', quotedPrice: partnerQuote.price };
   let partnerOrder = await exchange('partner-booking', 'partner', '/partner/orders', { partnerKey, body: partnerBody });
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 22 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 22 });
   assert.equal((await exchange('partner-replay', 'partner', '/partner/orders', { partnerKey,
     body: Object.fromEntries(Object.entries(partnerBody).reverse()) })).id, partnerOrder.id);
   await exchange('partner-altered-replay', 'partner', '/partner/orders', { partnerKey, body: { ...partnerBody, detail: 'Changed scope' }, expect: 409 });
   await exchange('partner-reference', 'partner', `/partner/orders/by-reference?externalRef=${partnerBody.externalRef}`, { partnerKey });
   await exchange('partner-foreign-order', 'partner', `/partner/orders/${first.id}`, { partnerKey, expect: 404 });
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 20 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 20 });
   partnerOrder = await step(await step(await accept(partnerOrder)));
   await exception(partnerOrder);
   await resolve(partnerOrder, 'return');

@@ -60,7 +60,7 @@ function CaptainApprovalAction({ user, expanded, busy, profiles, onApprove }: Ca
   const { c } = useCopy();
   const approval = user.captainApproval;
   if (!approval && (profiles || user.role !== 'driver' || user.permanentlyApprovedAt)) return null;
-  const body = approval ? { expectedApplicationId: approval.applicationId, expectedRevision: approval.revision, expectedState: approval.state } : {};
+  const body = approval ? { expectedApplicationId: approval.applicationId, expectedRevision: approval.revision, expectedState: approval.state } : { expectedStatus: user.status };
   return <>
     {approval && !expanded && <View style={{ gap: 4 }}><ApprovalVehicle user={user} plateLabel={c.plate} /></View>}
     <Button title={c.permanentlyApprove} size="sm" icon="checkmark-circle-outline" loading={busy === user.id} disabled={busy !== null} reason={c.wait_busy} label={`${c.permanentlyApprove}: ${user.name}`}

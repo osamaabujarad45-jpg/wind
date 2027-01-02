@@ -13,8 +13,8 @@ type Listing = {
   unsettledGoodsBatch: (ids: number[]) => Promise<Map<number, number>>;
 };
 
-function statusFilter(status: string | null, fail: ShopDeps['fail']) {
-  if (status === null) return '';
+function statusFilter(status: string | null, fail: ShopDeps['fail'], includeOnboarding = true) {
+  if (status === null) return includeOnboarding ? '' : "WHERE status IN ('active', 'paused')";
   if (status === 'pending') return "WHERE status = 'pending' AND rejected_at IS NULL";
   if (status === 'rejected') return "WHERE status = 'pending' AND rejected_at IS NOT NULL";
   if (status === 'active' || status === 'paused') return `WHERE status = '${status}'`;
@@ -56,26 +56,23 @@ async function preload({ db, profileModes }: ShopDeps, rows: Row[], ids: number[
   };
 }
 
-async function mayReadPayout(db: Persistence, user: User) {
-  const staff = await staffActor(db, user as never);
-  return staff.role === 'admin' && ['finance', 'platform_admin'].includes(staffRoleOf(staff) ?? '');
-}
-
-async function loadPayoutProjection(db: Persistence, user: User) {
-  if (!await mayReadPayout(db, user)) return null;
+async function loadPayoutProjection(db: Persistence, role: string | null) {
+  if (!['finance', 'platform_admin'].includes(role ?? '')) return null;
   return await payoutTermsReady(db) ? privatePayout : () => emptyPrivatePayout;
 }
 
 export async function listAdminMerchants(deps: ShopDeps, listing: Listing) {
   const { db, fail } = deps;
-  const where = statusFilter(listing.status, fail);
+  const staff = await staffActor(db, listing.user as never);
+  const role = staff.role === 'admin' ? staffRoleOf(staff) : null;
+  const where = statusFilter(listing.status, fail, role === 'platform_admin');
   const rows = await db.all(`SELECT * FROM merchants ${where} ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, id DESC LIMIT 500`);
   if (!rows.length) return { merchants: [] };
   const ids = rows.map(row => Number(row.id));
   const details = await preload(deps, rows, ids);
   const balances = await loadBalances(db, ids, ids.map(() => '?').join(','));
   const held = await listing.unsettledGoodsBatch(ids);
-  const payout = await loadPayoutProjection(db, listing.user);
+  const payout = await loadPayoutProjection(db, role);
   const merchants = [];
   for (const m of rows) {
     const id = Number(m.id), summary = balances.get(id);

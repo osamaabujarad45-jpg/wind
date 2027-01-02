@@ -24,7 +24,7 @@ import {
 } from '../../src/shop-variants.ts';
 import { listAdminMerchants } from './merchant-admin-list.ts';
 import { hasPayoutInput, parseExpectedTermsVersion, readPrivatePayout, requirePayoutTermsReady, savePayoutTerms, verifyMerchantTerms } from './merchant-payout-terms.ts';
-import { needStaff, staffActor } from './ops.ts';
+import { needStaff, staffActor, withLockedStaffRead } from './ops.ts';
 import { attentionRows, cancellationRecipients, cancellationView, withAttention } from './shop-attention.ts';
 import { eventsMatchConsent, hasUniqueLineIds, matchesAppliedChanges, planConsentReplay } from './shop-basket-replay.ts';
 import { shopCollection } from './money.ts';
@@ -2247,11 +2247,13 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const merchantId = Number(params[0]);
     const photo = photoInput(body.photo) ?? fail(400, 'invalid_photo');
     const [hash, extension] = photo.split('.');
-    await db.one(`SELECT id FROM merchants WHERE id = ?${forUpdate}`, merchantId);
+    const merchant = await db.one(`SELECT updated_at FROM merchants WHERE id = ?${forUpdate}`, merchantId) ?? fail(404, 'not_found');
+    if (body.expectedUpdatedAt === undefined) fail(409, 'settings_changed');
+    checkShopVersion(merchant, body);
     await photoOwned(merchantId, photo);
-    const now = Date.now();
+    const now = Math.max(Date.now(), Number(merchant.updated_at) + 1);
     await db.run('UPDATE merchant_items SET photo = NULL, updated_at = ? WHERE merchant_id = ? AND photo = ?', now, merchantId, photo);
-    await db.run('UPDATE merchants SET cover = NULL, updated_at = ? WHERE id = ? AND cover = ?', now, merchantId, photo);
+    await db.run('UPDATE merchants SET cover = CASE WHEN cover = ? THEN NULL ELSE cover END, updated_at = ? WHERE id = ?', photo, now, merchantId);
     await removeShopPhoto(db, merchantId, hash, extension);
     await audit(user.id, null, 'MERCHANT_PHOTO_REMOVED', { merchantId, hash });
     return { ok: true };
@@ -2429,13 +2431,14 @@ export function registerShop(route: Register, deps: ShopDeps) {
     await audit(user.id, null, 'SHOP_CASH_REVIEWED', { customerId: id });
     return { ok: true };
   }));
-  route('GET', '/api/admin/users/:id/shop-review', async ({ user, params }) => {
-    need(user, 'admin'); needStaff(await staffActor(db, user as never, false), fail, 'support'); await available();
-    const id = Number(params[0]);
-    await reviewBuyer(id, 'read');
-    const paused = await cashPaused(id, Date.now());
-    return { paused, reason: paused ? 'cash_review_required' : null };
-  });
+  route('GET', '/api/admin/users/:id/shop-review', ({ user, params }) =>
+    withLockedStaffRead(db, { user: user as never, fail, duties: ['support'] }, async () => {
+      await available();
+      const id = Number(params[0]);
+      await reviewBuyer(id, 'read');
+      const paused = await cashPaused(id, Date.now());
+      return { paused, reason: paused ? 'cash_review_required' : null };
+    }));
   const attention = async (user: User) => attentionRows(db, user, await settings(), { lateToReady, exceptionSince, lockedTries });
   const attentionCount = async (user: User) => (await attention(user)).length;
   route('GET', '/api/admin/shop/attention', async ({ user }) => {

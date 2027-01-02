@@ -9,6 +9,14 @@ import { Button, confirm, ErrorText, Field, haptic, Txt, useCopy } from './ui';
 type AlertAccount = { source: string | null; accountId: number | null; name: string | null; phone: string | null;
   problem: 'not_set' | 'not_an_account' | 'missing' | 'administrator' | 'inactive' | 'no_notifications' | null };
 
+function reviewedAlertAccount(data: AlertAccount | undefined) {
+  return { expectedAccountId: data?.accountId, expectedSource: data?.source };
+}
+
+function canSaveAlertAccount(data: AlertAccount | undefined, phone: string) {
+  return !!data && phone.trim().length >= 7;
+}
+
 /** Whose phone rings when someone reports danger. Administrators get no push, so this is an ordinary account the owner names. */
 export function AlertAccountSettings() {
   const { c, err } = useCopy();
@@ -37,12 +45,13 @@ export function AlertAccountSettings() {
     <ErrorText>{failure || (error && err(error))}</ErrorText>
     {!!message && <View accessibilityLiveRegion="polite"><Txt variant="caption">{message}</Txt></View>}
     <AdminActions>
-      <Button title={c.save} label={`${c.save}: ${c.alertPhoneTitle}`} size="sm" loading={busy === 'save'} disabled={!!busy || phone.trim().length < 7}
-        onPress={() => void run('save', '/admin/alert-account', { phone: phone.trim() }, c.saved)} />
+      <Button title={c.save} label={`${c.save}: ${c.alertPhoneTitle}`} size="sm" loading={busy === 'save'} disabled={!!busy || !canSaveAlertAccount(data, phone)}
+        onPress={() => void run('save', '/admin/alert-account', { phone: phone.trim(), ...reviewedAlertAccount(data) }, c.saved)} />
       {data && !data.problem && <Button title={c.alertPhoneTest} size="sm" variant="outline" icon="notifications-outline" loading={busy === 'test'} disabled={!!busy}
         onPress={() => void run('test', '/admin/alert-account/test', {}, c.alertPhoneTested)} />}
       {data?.source === 'dashboard' && <Button title={c.alertPhoneRemove} label={`${c.alertPhoneRemove}: ${c.alertPhoneTitle}`} size="sm" variant="ghost" loading={busy === 'clear'} disabled={!!busy}
-        onPress={() => confirm(c.alertPhoneRemoveConfirm, () => void run('clear', '/admin/alert-account', { phone: null }, c.saved), c.alertPhoneRemove, c.cancel)} />}
+        onPress={() => confirm(c.alertPhoneRemoveConfirm, () => void run('clear', '/admin/alert-account',
+          { phone: null, ...reviewedAlertAccount(data) }, c.saved), c.alertPhoneRemove, c.cancel)} />}
     </AdminActions>
   </AdminLine>;
 }

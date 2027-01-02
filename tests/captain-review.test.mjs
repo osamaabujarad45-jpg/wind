@@ -167,7 +167,8 @@ try {
 
   // 9. A message nobody answered rings the duty phone again, by day, and stops once it is answered.
   const duty = await wind.register('0599350005', 'Synthetic Duty');
-  await call('/admin/alert-account', admin, { phone: duty.phone });
+  const alert = await call('/admin/alert-account', admin);
+  await call('/admin/alert-account', admin, { phone: duty.phone, expectedAccountId: alert.accountId, expectedSource: alert.source });
   const { p256dh, auth } = { p256dh: Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 1)]).toString('base64url'), auth: Buffer.alloc(16, 7).toString('base64url') };
   await db.run('INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, lang, created_at) VALUES (?, ?, ?, ?, ?, ?)', duty.id, 'https://fcm.googleapis.com/fcm/send/duty', p256dh, auth, 'ar', Date.now());
   const rings = async () => Number((await db.one("SELECT COUNT(*) AS n FROM push_outbox WHERE user_id = ? AND kind = 'attention'", duty.id)).n);

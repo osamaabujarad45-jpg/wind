@@ -1,3 +1,4 @@
+import { callReviewedMerchantForAccount } from './admin-merchants.mjs';
 // The server as it runs for real users: production mode on SQLite, sign-in profiles on, administration only over the owner's
 // private channel. Synthetic people only. Call it before anything imports server/main.ts.
 import assert from 'node:assert/strict';
@@ -64,7 +65,7 @@ export async function productionServer(name, env = {}) {
     const seller = { ...applicant, revision: accountProfile.revision }, items = [];
     for (const [nameEn, priceAgorot, byWeight] of [['Bread', 500], ['Cheese', 2500], ['Labneh', 1990], ['Tomatoes', 790, true], ['Meat', 5500, true]])
       items.push(await call('/merchant/items', seller, { section: 'Food', nameAr: nameEn, nameEn, priceAgorot, byWeight: !!byWeight, requestId: randomUUID() }));
-    const approved = await call(`/admin/merchants/${merchant.id}`, admin, { status: 'active', ...terms });
+    const approved = await callReviewedMerchantForAccount(call, `/admin/merchants/${merchant.id}`, admin, { status: 'active', ...terms });
     assert.equal(approved.payoutChannel, 'office_cash');
     assert.ok(approved.payoutTermsVerifiedAt);
     await call('/merchant/settings', seller, { paused: false });

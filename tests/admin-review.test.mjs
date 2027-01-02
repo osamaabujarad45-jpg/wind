@@ -95,7 +95,7 @@ function screen(file, language, { data = {}, errors = {}, me = {}, store = new M
         return { type: 'FlatList', props: { data, keyExtractor, refreshControl, children: [part(ListHeaderComponent), ...rows, part(ListFooterComponent)] } };
       },
     }, { get: (target, name) => name in target ? target[name] : String(name) }),
-    '../../api': { api, ApiError, apiSessionRevision: () => 0, useApi: path => ({ data: path === '/me?payroll=1' ? payrollData : path in data ? data[path] : [], error: errors[path], reload: async () => {} }) },
+    '../../api': { api, ApiError, errorCode: error => error.message, apiSessionRevision: () => 0, useApi: path => ({ data: path === '/me?payroll=1' ? payrollData : path in data ? data[path] : [], error: errors[path], reload: async () => {} }) },
     '../../model': model,
     '../../parts': { useFormat: () => ({ date: String, time: String }), PasswordCard: 'PasswordCard' },
     '../../session': { useSession: () => session },
@@ -112,7 +112,7 @@ function screen(file, language, { data = {}, errors = {}, me = {}, store = new M
     },
     '../../ui': ui,
     '../../use-once': { useOnce: () => { const busy = react.useRef(false); return async work => { if (busy.current) return; busy.current = true; try { return await work(); } finally { busy.current = false; } }; } },
-    '../../wind-kit': { SkeletonCard: 'SkeletonCard', SkeletonList: 'SkeletonList', lineIcon: { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' } },
+    '../../wind-kit': { Banner: 'Banner', SkeletonCard: 'SkeletonCard', SkeletonList: 'SkeletonList', lineIcon: { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' } },
     ...themeModules('../../'),
     'expo-router': { router: {}, useFocusEffect() {}, useLocalSearchParams: () => ({}) },
     '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },

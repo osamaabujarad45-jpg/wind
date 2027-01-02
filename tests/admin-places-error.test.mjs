@@ -47,6 +47,7 @@ function renderScreen(relPath, apiMap, { name = 'default', props, states = {}, s
     '../../captain-papers-card': { CaptainFacts: 'CaptainFacts' },
     '../../api': {
       api: async (path, body) => { sent.push([path, body]); if (fails) throw fails; return {}; },
+      errorCode: error => error.message,
       useApi: path => apiMap[path] ?? { data: undefined, error: undefined, reload: async () => {} },
     },
     '../../model': model,
@@ -54,7 +55,7 @@ function renderScreen(relPath, apiMap, { name = 'default', props, states = {}, s
     '../../use-once': { useOnce: () => work => work() },
     '../../parts': { useFormat: () => ({ date: () => '2026-12-02' }) },
     '../../session': { useSession: () => ({ me: { capabilities: { enabledServices: ['parcel'] } } }) },
-    '../../wind-kit': { SkeletonList: 'SkeletonList' },
+    '../../wind-kit': { Banner: 'Banner', SkeletonList: 'SkeletonList' },
     '../../ui': {
       Button: 'Button', Card: 'Card', Choices: 'Choices', Empty: 'Empty', ErrorText: 'ErrorText', Header: 'Header',
       Loading: 'Loading', Row: 'Row', Screen: 'Screen', Section: 'Section', Txt: 'Txt',
@@ -91,12 +92,12 @@ function renderScreen(relPath, apiMap, { name = 'default', props, states = {}, s
 // 1. admin/approvals.tsx: failed place-suggestions fetch surfaces error and must NOT render "Nothing waiting".
 {
   const tree = renderScreen('app/admin/approvals.tsx', {
-    '/admin/users?q=&role=driver': { data: [], error: undefined, reload: async () => {} },
+    '/admin/users?q=&role=driver&review=captains': { data: [], error: undefined, reload: async () => {} },
     '/admin/subscriptions': { data: [], error: undefined, reload: async () => {} },
     '/admin/place-suggestions?status=pending': { data: undefined, error: 'network_failed', reload: async () => {} },
     '/admin/stats': { data: { pendingDrivers: 0, pendingSubscriptions: 0 }, error: undefined, reload: async () => {} },
   });
-  assert.equal(find(tree, 'ErrorText')?.children, 'ERR:network_failed', 'approvals surfaces placeSuggestions error');
+  assert.equal(find(tree, 'Banner')?.text, 'ERR:network_failed', 'approvals surfaces placeSuggestions error');
   assert.equal(find(tree, 'Empty'), undefined, 'approvals must not render Nothing waiting when places fetch failed');
   assert.equal(find(tree, 'Loading')?.failed, true, 'approvals shows failed Loading retry state when places fetch failed');
 }
@@ -104,7 +105,7 @@ function renderScreen(relPath, apiMap, { name = 'default', props, states = {}, s
 // 2. admin/approvals.tsx: when all queues succeed empty, "Nothing waiting" renders cleanly.
 {
   const tree = renderScreen('app/admin/approvals.tsx', {
-    '/admin/users?q=&role=driver': { data: [], error: undefined, reload: async () => {} },
+    '/admin/users?q=&role=driver&review=captains': { data: [], error: undefined, reload: async () => {} },
     '/admin/subscriptions': { data: [], error: undefined, reload: async () => {} },
     '/admin/place-suggestions?status=pending': { data: { suggestions: [] }, error: undefined, reload: async () => {} },
     '/admin/stats': { data: { pendingDrivers: 0, pendingSubscriptions: 0 }, error: undefined, reload: async () => {} },

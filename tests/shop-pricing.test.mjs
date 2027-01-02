@@ -1,3 +1,4 @@
+import { callReviewedMerchant } from './support/admin-merchants.mjs';
 // Wind 4 Cash Pricing Group 5 (Shop): P-CartPrice, D-ShopFee, and P-DriverLowered.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -52,7 +53,7 @@ try {
     token: owner.token,
     body: { name: 'Al-Rayhan Bakery', category: 'bakery', city: 'tulkarm', point: shopPoint, phone: '0599580002', licenceNo: 'TL-55', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000 },
   });
-  await call(`/admin/merchants/${merchant.id}`, {
+  await callReviewedMerchant(call, `/admin/merchants/${merchant.id}`, {
     token: admin.token,
     body: { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 0, commissionBps: 500 },
   });

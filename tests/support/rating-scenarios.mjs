@@ -1,3 +1,4 @@
+import { callReviewedMerchant } from './admin-merchants.mjs';
 // Shared Ticket #47 (CON-08, TRK-06, DLV-17) verification across SQLite and PostgreSQL:
 // per-service rating isolation (ride/parcel/shop), separate shop + captain rating, cross-target/actor rejection,
 // idempotent lost-reply replay, shopper rating privacy, expected counts/denominator, and zero implicit penalties.
@@ -66,7 +67,7 @@ async function setupShop(call, admin, owner) {
     },
   });
   const merchantId = applied.merchant.id;
-  await call(`/admin/merchants/${merchantId}`, {
+  await callReviewedMerchant(call, `/admin/merchants/${merchantId}`, {
     token: admin.token,
     body: { status: 'active', minOrderAgorot: 500, deliveryFeeAgorot: 1000, serviceFeeAgorot: 0, commissionBps: 1000 },
   });

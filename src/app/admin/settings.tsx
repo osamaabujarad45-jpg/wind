@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { ScrollView, View } from 'react-native';
 import { AdminActions, AdminFields, AdminLine, AdminStatus } from '../../admin-layout';
 import { AlertAccountSettings } from '../../alert-account';
-import { api, useApi } from '../../api';
+import { api, errorCode, useApi } from '../../api';
 import { fractionSettings, invalidSetting, settingVisible, tariffNumber, type Settings, defaultSettings } from '../../model';
 import { PasswordCard, useFormat } from '../../parts';
 import { useSession } from '../../session';
@@ -11,7 +11,7 @@ import { Button, Choices, confirm, ErrorText, Field, fill, haptic, Header, IconB
 import { router } from 'expo-router';
 import { space } from '../../theme';
 import { useTheme } from '../../theme-context';
-import { SkeletonCard, SkeletonList } from '../../wind-kit';
+import { Banner, SkeletonCard, SkeletonList } from '../../wind-kit';
 
 const groups: { title: 'pricing' | 'discounts' | 'plans' | 'cashLimits' | 'shopTimers'; keys: (keyof Settings)[] }[] = [
   { title: 'pricing', keys: ['parcelPrice', 'parcelLarge', 'pickupPayPerKm', 'rideBase', 'ridePerKm', 'freightBase', 'freightPerKm', 'freightLarge', 'loadingHelp', 'perMinute', 'nightExtra'] },
@@ -44,10 +44,16 @@ export default function AdminSettings() {
   // The form opens at once from the session's settings. Payroll arrives as a separate field older builds never see;
   // it fills untouched inputs in place, so a slow response cannot wipe what the admin already typed (R3-12).
   if (!data && !me?.settings) return <Screen><Header title={c.settings} />{error ? <Loading failed onRetry={reload} error={error} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}</Screen>;
-  return <AdminSettingsForm initial={{ ...defaultSettings, ...(me?.settings ?? {}) }} payroll={data ?? null} />;
+  return <AdminSettingsForm initial={{ ...defaultSettings, ...(me?.settings ?? {}) }} payroll={data ?? null} denied={error === 'forbidden'} />;
 }
 
-function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: SettingsResponse | null }) {
+function SettingsRefusal({ denied, code }: { denied: boolean; code: string }) {
+  const { err } = useCopy();
+  const refusal = denied ? 'forbidden' : code;
+  return refusal ? <Banner icon="alert-circle-outline" tone="problem" role="alert" text={err(refusal)} /> : null;
+}
+
+function AdminSettingsForm({ initial, payroll, denied }: { initial: Settings; payroll: SettingsResponse | null; denied: boolean }) {
   const { me, refresh, signOut, language, setLanguage } = useSession();
   const { c, money, err, rtl, market } = useCopy();
   const scroll = useRef<ScrollView>(null);
@@ -81,6 +87,7 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
   const commitOnce = useOnce();
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [saveRefusal, setSaveRefusal] = useState('');
   const [logoutError, setLogoutError] = useState('');
   const [bad, setBad] = useState(''); // the setting the server would refuse: its own field says so
 
@@ -108,11 +115,17 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
     } catch (e) {
       setBaseline(null); // A lost reply may hide a committed change; refresh before comparing again.
       haptic.error();
-      setError(err(e));
+      showSaveError(e);
     } finally {
       setBusy(false);
     }
   });
+
+  function showSaveError(error: unknown) {
+    const code = errorCode(error);
+    if (code === 'forbidden' || code === 'settings_changed') setSaveRefusal(code);
+    else setError(err(error));
+  }
 
   // After a failed save the last server state is unknown, so read /me directly. The session refresh
   // swallows network errors, which is why it cannot stand in for this read.
@@ -130,6 +143,7 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
   const save = () => saveOnce(async () => {
     if (busy) return;
     setError('');
+    setSaveRefusal('');
     setMessage('');
     // Catch it on the screen that can name the field, instead of letting the server
     // store a 0 or a mistyped 2000 that only shows up on the next customer's quote.
@@ -141,7 +155,7 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
       setError(fill(c.set_invalid, { field: c[`set_${invalid}`] }));
       return;
     }
-    const latest = await currentSettings().catch(e => { setError(err(e)); return null; });
+    const latest = await currentSettings().catch(e => { showSaveError(e); return null; });
     if (!latest) return;
     const before = latest.values;
     // Only fields this admin edited, and only where the server differs, are shown and sent. A field left
@@ -175,8 +189,9 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
     </AdminLine>)}
     <View style={{ gap: space[2], marginBottom: space[4] }}>
       <ErrorText>{error}</ErrorText>
+      <SettingsRefusal denied={denied} code={saveRefusal} />
       {!!message && <View accessibilityLiveRegion="polite"><Txt variant="label">{message}</Txt></View>}
-      <Button title={c.save} icon="save-outline" onPress={save} loading={busy} />
+      <Button title={c.save} icon="save-outline" onPress={save} loading={busy} disabled={denied} />
     </View>
     <AlertAccountSettings />
     <Promos scroll={scroll} />

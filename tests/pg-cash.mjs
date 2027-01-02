@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // WP03: original legacy assertions; async PG setup/fixture hooks only.
 import {freshPostgres,selectRuntime} from './pg-support.mjs';
 const pg=await freshPostgres('cash');await pg.database.close();selectRuntime(pg.schema);
@@ -45,7 +46,7 @@ try {
   const driver = await call('/auth/register', { body: { phone: '0599300003', name: 'Sami', password: 'secret1', role: 'driver', vehicle: 'car' } });
   const other = await call('/auth/register', { body: { phone: '0599300004', name: 'Omar', password: 'secret1', role: 'driver', vehicle: 'car' } });
   for (const d of [driver, other]) await call(`/admin/users/${d.user.id}/approve`, { token: admin.token, body: {} });
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 49 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 49 });
 
   const input = { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small', shared: false,
     pickupNote: 'A', dropoffNote: 'B', contact: '0599300002', detail: 'Box' };
@@ -484,7 +485,7 @@ try {
   let otherCash = await call('/driver/cash', { token: other.token });
   assert.equal(otherCash.capCents, Math.round(standard.driverCashCap * 100), 'the default cap is reported');
   const startExposure = otherCash.exposureCents;
-  await call('/admin/settings', { token: admin.token, body: { driverCashCap: (startExposure + 735 + 100) / 100 } }); // room for exactly one job
+  await saveAdminSettings(call, admin.token, { driverCashCap: (startExposure + 735 + 100) / 100 }); // room for exactly one job
   await call('/admin/settings', { token: other.token, body: { driverCashCap: 5000 }, expect: 403 });
   await call('/admin/settings', { token: admin.token, body: { driverCashCap: 5001 }, expect: 400 });
   const newOrder = () => call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input) } });
@@ -506,7 +507,7 @@ try {
   assert.equal((await call(`/jobs/${waiting.id}/accept`, { token: other.token, body: {} })).status, 'assigned', 'after the handover the driver works again');
 
   // ---- WP-01: door cash and typed variance are evidence only; commission and the owed maths do not move ----
-  await call('/admin/settings', { token: admin.token, body: { driverCashCap: 5000 } });
+  await saveAdminSettings(call, admin.token, { driverCashCap: 5000 });
   const dueCents = 4900; // the ₪49 parcel, no discount
   const toTransit = async () => {
     const o = await call(`/jobs/${(await newOrder()).id}/accept`, { token: other.token, body: {} });

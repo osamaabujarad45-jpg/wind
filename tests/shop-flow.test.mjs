@@ -1,3 +1,5 @@
+import { callReviewedMerchant } from './support/admin-merchants.mjs';
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // Shop delivery, end to end (SRS §18 Delivery acceptance): browse → place (minimum, ceiling) → merchant accepts →
 // substitution asks → approve / decline → weighed final → ready with packing → captain → merchant pickup code (lockout,
 // audited reset) → handover exception reopens preparing → delivery with seals, code and door cash → money rows →
@@ -49,7 +51,7 @@ async function checkApplicationHours(admin, point) {
   await err(apply, { token, body: { ...shop, hours: [] } }, 400, 'invalid_input');
   const { merchant } = await call(apply, { token, body: shop });
   assert.deepEqual(merchant.hours, hours);
-  await call('/admin/merchants/' + merchant.id + '/reject', { token: admin.token, body: { reason: 'Check opening hours' } });
+  await callReviewedMerchant(call, '/admin/merchants/' + merchant.id + '/reject', { token: admin.token, body: { reason: 'Check opening hours' } });
   const read = async () => (await call('/merchant', { token })).merchant;
   const rejected = await read();
   const revised = { ...shop, name: 'Revised bakery', expectedRejectedAt: rejected.rejectedAt, expectedUpdatedAt: rejected.updatedAt,
@@ -103,7 +105,7 @@ try {
   await err('/merchant/catalogue', { token: owner.token }, 403, 'not_merchant');
   assert.equal((await call('/shop/merchants?city=tulkarm', { token: customer.token })).merchants.length, 0, 'a pending shop is not listed');
   const merchantId = applied.merchant.id;
-  const approved = await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 3000, deliveryFeeAgorot: 1000,
+  const approved = await callReviewedMerchant(call, `/admin/merchants/${merchantId}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 3000, deliveryFeeAgorot: 1000,
     serviceFeeAgorot: 200, commissionBps: 1000 } });
   assert.equal(approved.status, 'active');
   assert.equal(applied.merchant.payoutTermsVerifiedAt, null);
@@ -180,11 +182,11 @@ try {
   assert.equal((await call('/orders', { token: customer.token, body: placement })).id, order.id);
   await moveShop('tulkarm', shopPoint);
   assert.deepEqual(await call(`/orders/commands/${requestId}`, { token: customer.token }), { orderId: order.id }, 'a restarted cart recovers the committed order without posting again');
-  await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { deliveryFeeAgorot: 1100 } });
+  await callReviewedMerchant(call, `/admin/merchants/${merchantId}`, { token: admin.token, body: { deliveryFeeAgorot: 1100 } });
   const replayed = await call('/orders', { token: customer.token, body: placement });
   assert.equal(replayed.id, order.id, 'a fee change cannot invalidate an exact committed replay');
   assert.equal(replayed.shop.cashAgorot, estimate + 1200);
-  await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { deliveryFeeAgorot: 1000 } });
+  await callReviewedMerchant(call, `/admin/merchants/${merchantId}`, { token: admin.token, body: { deliveryFeeAgorot: 1000 } });
   await err('/orders', { token: customer.token, body: { ...placement, requestId: randomUUID(), commandExpiresAt: Date.now() - 1 } }, 409, 'booking_command_expired');
   assert.equal(order.status, 'requested');
   assert.equal(order.shop.state, null);
@@ -350,12 +352,12 @@ try {
   assert.equal(order.shop.goodsAgorot, 1000 + 2000, 'the declined line came off');
 
   // ---- a change past the per-order cash ceiling is refused and does not pause (DLV-06 step 1, ADM-12) ----
-  await call('/admin/settings', { token: admin.token, body: { orderCashCeiling: 50 } });
+  await saveAdminSettings(call, admin.token, { orderCashCeiling: 50 });
   order = await call(`/orders/${order.id}`, { token: owner.token });
   await err(`/merchant/orders/${order.id}/lines/${lineOf(bread.id).id}`, { token: owner.token, body: { substituteItemId: oil.id } }, 409, 'substitution_refused');
   await err(`/merchant/orders/${order.id}/lines/${lineOf(labneh.id).id}`, { token: owner.token, body: { substituteItemId: oil.id, qtyMilli: 2000 } }, 409, 'over_cash_ceiling');
   assert.equal((await call(`/orders/${order.id}`, { token: owner.token })).shop.state, 'preparing');
-  await call('/admin/settings', { token: admin.token, body: { orderCashCeiling: 500 } });
+  await saveAdminSettings(call, admin.token, { orderCashCeiling: 500 });
 
   // ---- ready needs the packing record; marking ready early releases the job to captains (DLV-12, MER-03) ----
   await err(`/merchant/orders/${order.id}/ready`, { token: owner.token, body: {} }, 409, 'packing_required');
@@ -518,7 +520,7 @@ try {
   const atDoor = { expectedStatus: 'in_transit', expectedProofVersion: order.proofVersion, code: deliveryCode };
   await err(advancePath, { token: captain.token, body: { ...atDoor, requestId: randomUUID(), collectedCents: due } }, 400, 'invalid_input');
   await err(advancePath, { token: captain.token, body: { ...atDoor, requestId: randomUUID(), seals: delivery.seals, collectedCents: due - 100 } }, 400, 'invalid_input');
-  await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { commissionBps: 1500 } });
+  await callReviewedMerchant(call, `/admin/merchants/${merchantId}`, { token: admin.token, body: { commissionBps: 1500 } });
   order = await advance('in_transit', delivery);
   assert.equal(order.status, 'completed');
   assert.deepEqual([order.pickupContact, order.contact], [null, '0599510003'], 'the captain loses the shop phone at completion');
@@ -531,7 +533,7 @@ try {
   const book = async (b, kind) => Number((await one('SELECT COALESCE(SUM(amount_agorot), 0) n FROM shop_ledger WHERE book = ? AND kind = ? AND order_id = ?', b, kind, order.id)).n);
   assert.equal(await book('merchant', 'goods'), goods);
   assert.equal(await book('merchant', 'commission'), -300, 'BE-10: use the placement rate despite a later merchant edit');
-  await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { commissionBps: 1000 } });
+  await callReviewedMerchant(call, `/admin/merchants/${merchantId}`, { token: admin.token, body: { commissionBps: 1000 } });
   assert.equal(await book('wind', 'commission'), 300);
   assert.equal(await book('wind', 'service_fee'), 200);
   await assert.rejects(one('UPDATE shop_ledger SET amount_agorot = 1'), /append-only/);
@@ -1043,7 +1045,7 @@ try {
     ];
     await persistence.atomic({ purpose: 'test' }, () => persistence.run("UPDATE users SET staff_role='support' WHERE id=?", reviewer.user.id));
     try {
-      noPayoutData(await call('/admin/merchants', { token: reviewer.token }));
+      await err('/admin/merchants', { token: reviewer.token }, 403, 'forbidden');
       await err(`/admin/merchants/${merchantId}`, { token: reviewer.token, body: {
         verifyPayout: true, expectedTermsVersion: 2, payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100,
       } }, 403, 'forbidden');

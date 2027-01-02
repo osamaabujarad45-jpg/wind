@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // Shop orders when something goes missing on the way: a lost reply, a shop that never says "ready", a captain who gave up at the
 // counter, two people acting at once. Production mode, synthetic people.
 import assert from 'node:assert/strict';
@@ -35,7 +36,7 @@ try {
       [before.fee / 100, before.fee / 100, before.fee, before.fee, before.goods, before.service, before.cash, before.originalFee],
       'requeue preserves accepted shop snapshot and repairs its order price mirror');
   };
-  const ceiling = value => call('/admin/settings', admin, { orderCashCeiling: value });
+  const ceiling = value => saveAdminSettings((path, { token, body }) => call(path, token, body), admin, { orderCashCeiling: value });
   const previousCeiling = (await call('/me', buyer)).settings.orderCashCeiling;
 
   // ---- a new item whose reply was lost, corrected before it is saved again: one item, at the price the shop means ----

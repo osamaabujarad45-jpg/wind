@@ -358,9 +358,9 @@ try {
 const q = await fixture('resfreight');
 try {
   const common = { ...q.common, vehicleClasses: ['car', 'van'] };
-  const from = await q.post('/areas', { ...common, key: 'synthetic_from', geometry: polygon(35.19, 31.89, 35.21, 31.91) });
-  const to = await q.post('/areas', { ...common, key: 'synthetic_to', geometry: polygon(35.25, 32.21, 35.27, 32.23) });
-  await q.post('/routes', { ...common, key: 'synthetic_forward', fromAreaId: from.id, toAreaId: to.id, corridor: polygon(35.18, 31.88, 35.28, 32.24) });
+  const from = await q.post('/areas', { ...common, key: 'synthetic_from', expectedVersion: 0, geometry: polygon(35.19, 31.89, 35.21, 31.91) });
+  const to = await q.post('/areas', { ...common, key: 'synthetic_to', expectedVersion: 0, geometry: polygon(35.25, 32.21, 35.27, 32.23) });
+  await q.post('/routes', { ...common, key: 'synthetic_forward', expectedVersion: 0, fromAreaId: from.id, toAreaId: to.id, corridor: polygon(35.18, 31.88, 35.28, 32.24) });
   await q.activatePolicy();
   const freightDriver = async () => {
     const driver = await q.account('driver', 'van');

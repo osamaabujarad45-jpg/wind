@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // Shop orders in production mode, taken through every ending in random order: whoever looks at the money must see the same money.
 // The same random run is repeated for a given SHOP_ENDINGS_SEED; SHOP_ENDINGS sets how many orders.
 import assert from 'node:assert/strict';
@@ -17,7 +18,7 @@ const seen = new Map(), note = ending => seen.set(ending, (seen.get(ending) ?? 0
 try {
   sqliteOutbox.setPaused(true);
   const admin = await wind.owner();
-  await call('/admin/settings', admin, { driverCashCap: 5_000, orderCashCeiling: 1_000 });
+  await saveAdminSettings((path, { token, body }) => call(path, token, body), admin, { driverCashCap: 5_000, orderCashCeiling: 1_000 });
   const shops = [];
   for (const [i, terms] of [{ minOrderAgorot: 3000, serviceFeeAgorot: 200, commissionBps: 1000 }, { minOrderAgorot: 0, serviceFeeAgorot: 0, commissionBps: 750 }].entries())
     shops.push(await wind.shop(admin, `05996901${i}0`, terms));

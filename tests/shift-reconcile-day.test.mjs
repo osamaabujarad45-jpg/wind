@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // A cashier's independent day book. Only the commands below move money. No order,
 // cash or ledger rows are read back to calculate the expected amounts.
 import assert from 'node:assert/strict';
@@ -293,7 +294,7 @@ async function reconcile(admin, captains, expected) {
 try {
   wind.sqliteOutbox.setPaused(true);
   const admin = await wind.owner();
-  await call('/admin/settings', admin, { driverCashCap: 5000, commission: 0.15 });
+  await saveAdminSettings((path, { token, body }) => call(path, token, body), admin, { driverCashCap: 5000, commission: 0.15 });
   const customer = await wind.register('0599690009', 'Synthetic customer');
   const shop = await wind.shop(admin, '0599690010', { minOrderAgorot: 0, serviceFeeAgorot: serviceFee, commissionBps: 1000 });
   const captains = [];

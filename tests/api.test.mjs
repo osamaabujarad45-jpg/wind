@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // End-to-end check of the API: roles, order lifecycle, tracking, profits, subscriptions.
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
@@ -282,7 +283,7 @@ try {
   await call(`/orders/9999999/advance`, { token: driver.token, body: { ...arrival, requestId: randomUUID() }, expect: 404 });
   await call(`/orders/${order.id}/advance`, { token: driver.token, body: { expectedStatus: 'at_pickup' }, expect: 400 });
   await call(`/orders/${order.id}/cancel`, { token: driver.token, body: {}, expect: 409 }); // the courier releases instead; sender and support may cancel until pickup (tests/pickup.test.mjs)
-  await call('/admin/settings', { token: admin.token, body: { commission: 0.3 } });
+  await saveAdminSettings(call, admin.token, { commission: 0.3 });
   await call(`/orders/${order.id}/advance`, { token: driver.token, body: {} });
   const failedProof = { requestId: randomUUID(), expectedStatus: 'in_transit', code: '0000' };
   await call(`/orders/${order.id}/advance`, { token: driver.token, body: failedProof, expect: 400 });
@@ -304,7 +305,7 @@ try {
   assert.equal((await call(`/orders/${order.id}/advance`, { token: driver.token, body: arrival })).status, 'completed'); // replay never regresses current state
   assert.equal(done.status, 'completed');
   assert.equal(done.commission, Math.round(order.price * defaultSettings.commission * 100) / 100);
-  await call('/admin/settings', { token: admin.token, body: { commission: defaultSettings.commission } });
+  await saveAdminSettings(call, admin.token, { commission: defaultSettings.commission });
   await call('/location', { token: driver.token, body: { latitude: 31.95, longitude: 35.21 }, expect: 409 });
   await call(`/orders/${order.id}/cancel`, { token: customer.token, body: {}, expect: 409 });
   await call(`/orders/${order.id}/rate`, { token: customer.token, body: { rating: 5 } });
@@ -336,8 +337,7 @@ try {
   const decided = [activated, rejected].filter(result => result === 'activated' || result === 'rejected');
   const refused = [activated, rejected].filter(result => result !== 'activated' && result !== 'rejected');
   assert.equal(decided.length, 1, `exactly one decision lands: ${activated} / ${rejected}`);
-  assert.ok(refused.every(result => result.includes('subscription_decided') || result.includes('not_found')),
-    `the loser is refused: ${refused.join(' | ')}`);
+  assert.deepEqual(refused, ['subscription_decided'], 'the loser receives the conflict for the existing request');
   // A pending or active plan still gates a re-request; a rejected applicant may reapply (one live row either way).
   if (decided[0] === 'activated') await call('/subscriptions', { token: spare.token, body: {}, expect: 409 });
   const subs = await call('/admin/subscriptions', { token: admin.token });
@@ -368,7 +368,7 @@ try {
   await call('/admin/settings', { token: admin.token, body: { hack: 1 }, expect: 400 });
   await call('/admin/settings', { token: admin.token, body: { commission: 0.4, hack: 1 }, expect: 400 });
   assert.equal((await call('/me', { token: admin.token })).settings.commission, defaultSettings.commission);
-  assert.equal((await call('/admin/settings', { token: admin.token, body: { commission: 0.2 } })).commission, 0.2);
+  assert.equal((await saveAdminSettings(call, admin.token, { commission: 0.2 })).commission, 0.2);
 
   // Independent services need explicit operational enablement.
   await call('/orders', { token: customer.token, body: { ...orderInput, service: 'freight', option: 'large', loadingHelp: true }, expect: 409 });

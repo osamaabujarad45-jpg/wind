@@ -1,3 +1,4 @@
+import { callReviewedMerchant } from '../tests/support/admin-merchants.mjs';
 // Permanent real-user UI, geometry, touch-obstruction, map-visibility, and end-to-end scenario QA gate.
 // Exercises critical customer, booking, pin, cancel, order-again, driver, shop, merchant, admin, and guest flows
 // in Arabic (RTL) and English (LTR), 390dp & 320dp, Day & Night, asserting zero overlaps, zero obstructions,
@@ -198,7 +199,7 @@ const bakery = (await modeCall('/merchant/apply', { who: baker, body: {
   name: 'مخبز الريحان', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3120, longitude: 35.0290 },
   phone: baker.user.phone, licenceNo: 'TK-9001', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000,
 } })).merchant;
-await call(`/admin/merchants/${bakery.id}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 } });
+await callReviewedMerchant(call, `/admin/merchants/${bakery.id}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 } });
 const shopMode = await call('/session/mode', { token: baker.token, body: { mode: 'shop', expectedRevision: 0 } });
 const shopRev = shopMode.accountProfile.revision;
 const bread = await modeCall('/merchant/items', { token: baker.token, revision: shopRev, body: { section: 'مخبوزات', nameAr: 'خبز طابون', nameEn: 'Taboon bread', priceAgorot: 1200, requestId: randomUUID() } });

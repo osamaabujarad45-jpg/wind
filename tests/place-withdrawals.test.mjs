@@ -311,7 +311,7 @@ try {
   setStatus.run('hidden', entranceSuggestion.suggestion.id);
   assert.ok(!(await searchAsCustomer()).hits.some(hit => hit.source === 'wind_verified' && hit.latitude === entrance.latitude));
   setStatus.run('approved', entranceSuggestion.suggestion.id);
-  await call(`/admin/place-suggestions/${entranceSuggestion.suggestion.id}/hide`, { token: admin, body: { reason: 'Withdrawn by moderator' } });
+  await call(`/admin/place-suggestions/${entranceSuggestion.suggestion.id}/hide`, { token: admin, body: { reason: 'Withdrawn by moderator', expectedStatus: 'approved' } });
   for (const [q, lang] of [['مدخل مستشفى النور الشرقي', 'ar'], ['Al-Nour East Entrance', 'en']]) {
     const hits = (await call(`/places/suggest?q=${encodeURIComponent(q)}&lang=${lang}&near=${nearTulkarm}`, { token: customer.token })).hits;
     assert.ok(!hits.some(h => h.source === 'wind_verified' && Math.abs(h.latitude - entrance.latitude) < 1e-5),

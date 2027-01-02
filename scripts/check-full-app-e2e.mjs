@@ -1,3 +1,4 @@
+import { callReviewedMerchant } from '../tests/support/admin-merchants.mjs';
 // Full-app browser smoke and interaction gate. It exercises every concrete Expo Router screen
 // against an isolated local API and the exported web bundle in both supported languages.
 // Run with --no-build to reuse the last export.
@@ -104,7 +105,7 @@ const merchantApply = await modeCall('/merchant/apply', { token: merchantAccount
   name: 'Full App Bakery', category: 'bakery', city: 'tulkarm', point, phone: merchantAccount.user.phone,
   licenceNo: 'E2E-1', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000,
 } });
-await call(`/admin/merchants/${merchantApply.merchant.id}`, { token: admin.token, body: { status: 'active' } });
+await callReviewedMerchant(call, `/admin/merchants/${merchantApply.merchant.id}`, { token: admin.token, body: { status: 'active' } });
 const merchantMode = await call('/session/mode', { token: merchantAccount.token, body: { mode: 'shop', expectedRevision: 0 } });
 assert.equal(merchantMode.accountProfile?.mode, 'shop', 'Merchant profile did not activate');
 const merchantItem = await modeCall('/merchant/items', { token: merchantAccount.token, revision: merchantMode.accountProfile.revision, body: {

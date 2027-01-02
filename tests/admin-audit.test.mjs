@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // Admin revocation and attribution over HTTP, using an isolated SQLite database.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -181,9 +182,9 @@ try {
   }
 
   await forbidden('/admin/settings', { parcelPrice: 25 });
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 25, plusPrice: defaultSettings.plusPrice } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 25, plusPrice: defaultSettings.plusPrice });
   audit('SETTINGS_UPDATED', admin, { changes: { parcelPrice: { old: defaultSettings.parcelPrice, new: 25 } } });
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 27 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 27 });
   audit('SETTINGS_UPDATED', admin, { changes: { parcelPrice: { old: 25, new: 27 } } });
   const beforeInvalid = events('SETTINGS_UPDATED').length;
   await call('/admin/settings', { token: admin.token, body: { parcelPrice: 0 }, expect: 400 });
