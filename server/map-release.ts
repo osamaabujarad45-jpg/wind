@@ -21,10 +21,31 @@ const requiredSpriteIcons = ['arrow', 'airport_11', 'circle_11_black', 'pedestri
 const maxMetadataBytes = 4 * 1024 * 1024;
 const minGlyphBytes = 256;
 const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const fixtureNamePattern = /\b(fixture|synthetic|ci)\b/i;
 const styleKeys = ['dayStyle', 'nightStyle', 'dayStyleEn', 'nightStyleEn'] as const;
-type Manifest = Record<typeof styleKeys[number], string> & {
+
+type StyleKey = typeof styleKeys[number];
+type Manifest = Record<StyleKey, string> & {
   kind: string; pmtiles: string; sha256: string; extract: string; bytes: number;
 };
+type Release = { root: string; manifest: Manifest };
+type ReleaseRoot = { root: string };
+type AssetRef = { root: string; name: string };
+type FileRead = { fd: number; position: number; length: number; message: string };
+type CompressedBlock = { raw: Buffer; compression: number };
+type ArchiveFile = { path: string; size: number };
+type MetadataHeader = { header: Buffer; size: number };
+type StyleCheck = { release: Release; key: StyleKey };
+type SpriteSize = { width: number; height: number };
+type SpriteRect = SpriteSize & { x: number; y: number };
+type SpriteScale = { suffix: '' | '@2x'; expectedRatio: number };
+type SpriteSheetSpec = ReleaseRoot & SpriteScale;
+type SpriteCheck = { name: string; entry: unknown; sheet: SpriteSize; expectedRatio: number };
+
+const spriteScales: readonly SpriteScale[] = [
+  { suffix: '', expectedRatio: 1 },
+  { suffix: '@2x', expectedRatio: 2 },
+];
 
 export async function fileSha256(path: string) {
   const hash = createHash('sha256');
@@ -32,42 +53,61 @@ export async function fileSha256(path: string) {
   return hash.digest('hex');
 }
 
-function requireFile(root: string, name: string) {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object') return false;
+  if (value === null) return false;
+  return !Array.isArray(value);
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function requireFile({ root, name }: AssetRef) {
   const file = resolve(root, name);
-  if (realpathSync(file) !== file || !lstatSync(file).isFile()) throw new Error(`Expected regular map file: ${name}`);
+  if (realpathSync(file) !== file) throw new Error(`Expected regular map file: ${name}`);
+  if (!lstatSync(file).isFile()) throw new Error(`Expected regular map file: ${name}`);
   return file;
 }
 
-function readExact(fd: number, position: number, length: number, message: string) {
+function readExact({ fd, position, length, message }: FileRead) {
   const buffer = Buffer.alloc(length);
   if (readSync(fd, buffer, 0, length, position) !== length) throw new Error(message);
   return buffer;
 }
 
-function decompressMetadata(raw: Buffer, compression: number) {
+function decompressMetadata({ raw, compression }: CompressedBlock) {
   if (compression === 1) return raw;
   if (compression === 2) return gunzipSync(raw, { maxOutputLength: maxMetadataBytes });
   if (compression === 3) return brotliDecompressSync(raw, { maxOutputLength: maxMetadataBytes });
   throw new Error(`Unsupported PMTiles metadata compression: ${compression}`);
 }
 
+function hasFixtureFlag(record: Record<string, unknown>) {
+  if (record.windFixture) return true;
+  if (record.fixture === true) return true;
+  return record.synthetic === true;
+}
+
 function isFixtureMetadata(record: Record<string, unknown>) {
-  if (Boolean(record.windFixture) || record.fixture === true || record.synthetic === true) return true;
-  if (record.type === 'fixture' || record.type === 'synthetic') return true;
-  return typeof record.name === 'string' && /\b(fixture|synthetic|ci)\b/i.test(record.name);
+  if (hasFixtureFlag(record)) return true;
+  if (record.type === 'fixture') return true;
+  if (record.type === 'synthetic') return true;
+  if (typeof record.name !== 'string') return false;
+  return fixtureNamePattern.test(record.name);
+}
+
+function layerId(layer: unknown): string | null {
+  if (!isPlainObject(layer)) return null;
+  return typeof layer.id === 'string' ? layer.id : null;
 }
 
 export function verifyOpenMapTilesMetadata(metadata: unknown) {
-  assert.ok(metadata && typeof metadata === 'object' && !Array.isArray(metadata), 'Expected PMTiles metadata object');
-  const record = metadata as Record<string, unknown>;
-  assert.equal(isFixtureMetadata(record), false, 'Synthetic or fixture PMTiles metadata refused in production');
-  assert.ok(Array.isArray(record.vector_layers), 'Missing PMTiles vector_layers metadata');
-  const present = new Set<string>();
-  for (const layer of record.vector_layers) {
-    if (layer && typeof layer === 'object' && typeof (layer as { id?: unknown }).id === 'string') {
-      present.add((layer as { id: string }).id);
-    }
-  }
+  assert.ok(isPlainObject(metadata), 'Expected PMTiles metadata object');
+  assert.equal(isFixtureMetadata(metadata), false, 'Synthetic or fixture PMTiles metadata refused in production');
+  assert.ok(Array.isArray(metadata.vector_layers), 'Missing PMTiles vector_layers metadata');
+  const ids = metadata.vector_layers.map(layerId).filter((id): id is string => id !== null);
+  const present = new Set(ids);
   const missing = requiredOpenMapTilesLayers.filter(id => !present.has(id));
   assert.equal(missing.length, 0, `Missing required OpenMapTiles layers: ${missing.join(', ')}`);
 }
@@ -84,43 +124,46 @@ function verifyCoverage(header: Buffer) {
   assert.ok(header.readBigUInt64LE(72) >= 1000n, incomplete);
 }
 
-function verifyArchiveContent(path: string, size: number) {
+function readMetadataBounds({ header, size }: MetadataHeader) {
+  const offset = header.readBigUInt64LE(24);
+  const length = header.readBigUInt64LE(32);
+  const valid = [offset >= 127n, length > 0n, length <= BigInt(maxMetadataBytes), offset + length <= BigInt(size)];
+  assert.ok(valid.every(Boolean), 'Invalid PMTiles metadata bounds');
+  return { offset: Number(offset), length: Number(length) };
+}
+
+function verifyArchiveContent({ path, size }: ArchiveFile) {
   const fd = openSync(path, 'r');
   try {
-    const header = readExact(fd, 0, 127, 'Truncated PMTiles header');
+    const header = readExact({ fd, position: 0, length: 127, message: 'Truncated PMTiles header' });
     verifyCoverage(header);
-    const offset = header.readBigUInt64LE(24);
-    const length = header.readBigUInt64LE(32);
-    const inBounds = offset >= 127n && length > 0n && length <= BigInt(maxMetadataBytes) && offset + length <= BigInt(size);
-    assert.ok(inBounds, 'Invalid PMTiles metadata bounds');
-    const raw = readExact(fd, Number(offset), Number(length), 'Truncated PMTiles metadata');
-    const metadata = JSON.parse(decompressMetadata(raw, header[97]).toString('utf8'));
+    const { offset, length } = readMetadataBounds({ header, size });
+    const raw = readExact({ fd, position: offset, length, message: 'Truncated PMTiles metadata' });
+    const metadata = JSON.parse(decompressMetadata({ raw, compression: header[97] }).toString('utf8'));
     verifyOpenMapTilesMetadata(metadata);
   } finally { closeSync(fd); }
 }
-
-type Release = { root: string; manifest: Manifest };
 
 async function verifyArchive({ root, manifest }: Release) {
   assert.equal(manifest.kind, 'west-bank', 'Missing production map provenance or fixture manifest');
   assert.equal(manifest.extract, extractSha, 'Unexpected OSM extract');
   assert.match(manifest.sha256, /^[0-9a-f]{64}$/);
   assert.equal(manifest.pmtiles, `/tiles/west-bank-${manifest.sha256}.pmtiles`);
-  const path = requireFile(root, manifest.pmtiles.slice(7));
+  const path = requireFile({ root, name: manifest.pmtiles.slice(7) });
   const size = lstatSync(path).size;
   const badFile = 'Bad production archive size or digest';
   assert.equal(size, manifest.bytes, badFile);
   assert.ok(size <= maxTileBytes, badFile);
   assert.equal(await fileSha256(path), manifest.sha256, badFile);
-  verifyArchiveContent(path, size);
+  verifyArchiveContent({ path, size });
 }
 
-function verifyStyle({ root, manifest }: Release, key: typeof styleKeys[number]) {
+function verifyStyle({ release: { root, manifest }, key }: StyleCheck) {
   const url = manifest[key];
   const match = /^\/tiles\/style-(day|night)-([0-9a-f]{12})\.json$/.exec(url);
   assert.ok(match, 'Missing production map style URL');
   assert.ok(key.startsWith(match[1]), 'Wrong map theme');
-  const bytes = readFileSync(requireFile(root, url.slice(7)));
+  const bytes = readFileSync(requireFile({ root, name: url.slice(7) }));
   assert.equal(createHash('sha256').update(bytes).digest('hex').slice(0, 12), match[2], 'Bad map style digest');
   const style = JSON.parse(bytes.toString());
   const language = key.endsWith('En') ? 'en' : 'ar';
@@ -135,50 +178,76 @@ export function verifyGlyphFile(path: string, name: string) {
   assert.ok(lstatSync(path).size >= minGlyphBytes, `Stub glyph asset: ${name}`);
   const fd = openSync(path, 'r');
   try {
-    const tag = readExact(fd, 0, 1, `Empty glyph asset: ${name}`);
+    const tag = readExact({ fd, position: 0, length: 1, message: `Empty glyph asset: ${name}` });
     assert.equal(tag[0], 10, `Invalid glyph PBF header: ${name}`);
   } finally { closeSync(fd); }
 }
 
-function spriteBoundsValid(entry: Record<string, unknown>, width: number, height: number, expectedRatio: number) {
-  const { x, y, width: w, height: h, pixelRatio } = entry;
-  if (pixelRatio !== expectedRatio) return false;
-  if (![x, y, w, h].every((v): v is number => typeof v === 'number' && Number.isFinite(v))) return false;
-  const [left, top, boxW, boxH] = [x, y, w, h] as number[];
-  return left >= 0 && top >= 0 && boxW > 1 && boxH > 1 && left + boxW <= width && top + boxH <= height;
+function hasValidSpriteCoords(entry: Record<string, unknown>) {
+  return [entry.x, entry.y, entry.width, entry.height].every(isFiniteNumber);
 }
 
-function spriteDimensionError(name: string, entry: unknown, width: number, height: number, expectedRatio: number) {
-  if (!entry || typeof entry !== 'object') return `Missing sprite icon: ${name}`;
-  const valid = spriteBoundsValid(entry as Record<string, unknown>, width, height, expectedRatio);
-  return valid ? null : `Invalid sprite icon bounds: ${name}`;
+function isSpriteRectInside({ rect, sheet }: { rect: SpriteRect; sheet: SpriteSize }) {
+  const checks = [
+    rect.x >= 0,
+    rect.y >= 0,
+    rect.width > 1,
+    rect.height > 1,
+    rect.x + rect.width <= sheet.width,
+    rect.y + rect.height <= sheet.height,
+  ];
+  return checks.every(Boolean);
 }
 
-export function verifySpriteAtlas(root: string) {
-  for (const suffix of ['', '@2x'] as const) {
-    const expectedRatio = suffix ? 2 : 1;
-    const jsonName = `sprites/ofm_f384${suffix}.json`;
-    const pngName = `sprites/ofm_f384${suffix}.png`;
-    const png = readFileSync(requireFile(root, pngName));
-    assert.ok(png.length >= 24 && png.subarray(0, 8).equals(pngSignature), `Invalid sprite PNG: ${pngName}`);
-    const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
-    assert.ok(width > 1 && height > 1, `Empty sprite PNG: ${pngName}`);
-    const index = JSON.parse(readFileSync(requireFile(root, jsonName), 'utf8'));
-    assert.ok(index && typeof index === 'object' && !Array.isArray(index), `Invalid sprite atlas JSON: ${jsonName}`);
-    const record = index as Record<string, unknown>;
-    assert.ok(Object.keys(record).length > 0, `Empty sprite atlas: ${jsonName}`);
-    for (const icon of requiredSpriteIcons) {
-      const error = spriteDimensionError(icon, record[icon], width, height, expectedRatio);
-      if (error) throw new Error(error);
-    }
+function spriteDimensionError({ name, entry, sheet, expectedRatio }: SpriteCheck) {
+  if (!isPlainObject(entry)) return `Missing sprite icon: ${name}`;
+  if (entry.pixelRatio !== expectedRatio) return `Invalid sprite icon bounds: ${name}`;
+  if (!hasValidSpriteCoords(entry)) return `Invalid sprite icon bounds: ${name}`;
+  const rect: SpriteRect = {
+    x: entry.x as number,
+    y: entry.y as number,
+    width: entry.width as number,
+    height: entry.height as number,
+  };
+  return isSpriteRectInside({ rect, sheet }) ? null : `Invalid sprite icon bounds: ${name}`;
+}
+
+function readSpriteSheet({ root, suffix }: SpriteSheetSpec): SpriteSize {
+  const pngName = `sprites/ofm_f384${suffix}.png`;
+  const png = readFileSync(requireFile({ root, name: pngName }));
+  const hasSignature = png.length >= 24 && png.subarray(0, 8).equals(pngSignature);
+  assert.ok(hasSignature, `Invalid sprite PNG: ${pngName}`);
+  const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
+  assert.ok(width > 1 && height > 1, `Empty sprite PNG: ${pngName}`);
+  return { width, height };
+}
+
+function readSpriteIndex({ root, suffix }: SpriteSheetSpec): Record<string, unknown> {
+  const jsonName = `sprites/ofm_f384${suffix}.json`;
+  const index = JSON.parse(readFileSync(requireFile({ root, name: jsonName }), 'utf8'));
+  assert.ok(isPlainObject(index), `Invalid sprite atlas JSON: ${jsonName}`);
+  assert.ok(Object.keys(index).length > 0, `Empty sprite atlas: ${jsonName}`);
+  return index;
+}
+
+function verifySpriteScale(spec: SpriteSheetSpec) {
+  const sheet = readSpriteSheet(spec);
+  const index = readSpriteIndex(spec);
+  for (const name of requiredSpriteIcons) {
+    const error = spriteDimensionError({ name, entry: index[name], sheet, expectedRatio: spec.expectedRatio });
+    if (error) throw new Error(error);
   }
 }
 
-async function verifyAssets(root: string) {
-  for (const [file, hash] of Object.entries(assets)) {
-    const path = requireFile(root, file);
-    if (file.startsWith('fonts/') && file.endsWith('.pbf')) verifyGlyphFile(path, file);
-    if (await fileSha256(path) !== hash) throw new Error(`Bad map asset: ${file}`);
+export function verifySpriteAtlas(root: string) {
+  for (const scale of spriteScales) verifySpriteScale({ root, ...scale });
+}
+
+async function verifyAssets({ root }: ReleaseRoot) {
+  for (const [name, hash] of Object.entries(assets)) {
+    const path = requireFile({ root, name });
+    if (name.startsWith('fonts/') && name.endsWith('.pbf')) verifyGlyphFile(path, name);
+    if (await fileSha256(path) !== hash) throw new Error(`Bad map asset: ${name}`);
   }
   verifySpriteAtlas(root);
 }
@@ -187,12 +256,12 @@ async function verifyAssets(root: string) {
 // production server. Only these files may be copied to the shared Caddy store.
 export async function verifyMapRelease(directory: string) {
   const root = realpathSync(directory);
-  const bytes = readFileSync(requireFile(root, 'manifest.json'));
+  const bytes = readFileSync(requireFile({ root, name: 'manifest.json' }));
   const manifest: Manifest = JSON.parse(bytes.toString());
   const release = { root, manifest };
   await verifyArchive(release);
-  for (const key of styleKeys) verifyStyle(release, key);
-  await verifyAssets(root);
+  for (const key of styleKeys) verifyStyle({ release, key });
+  await verifyAssets({ root });
   const files = [manifest.pmtiles, ...styleKeys.map(key => manifest[key])].map(url => url.slice(7));
   return { bytes, files: new Set([...files, ...Object.keys(assets)]) };
 }
