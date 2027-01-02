@@ -24,7 +24,7 @@ import {
 } from '../../src/shop-variants.ts';
 import { needStaff, staffActor } from './ops.ts';
 import { attentionRows, cancellationRecipients, cancellationView, withAttention } from './shop-attention.ts';
-import { eventsMatchConsent, matchesAppliedChanges, planConsentReplay } from './shop-basket-replay.ts';
+import { eventsMatchConsent, hasUniqueLineIds, matchesAppliedChanges, planConsentReplay } from './shop-basket-replay.ts';
 import { shopCollection } from './money.ts';
 import { shopRatingFields, submitShopRating, toMerchantRating } from './ratings.ts';
 import { moneyDecision, readShopMoneyReceipt, recordPayout } from './shop-money.ts';
@@ -1454,6 +1454,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // Wave 5 Step 2: Batched multi-line substitutions, removals, and weight adjustments in one atomic consent/apply step.
   route('POST', '/api/merchant/orders/:id/changes/batch', async ({ user, params, body }) => inTx(async () => {
     const { m, r, s } = await merchantOrder(user, Number(params[0]));
+    if (Array.isArray(body.changes) && !hasUniqueLineIds(body.changes)) fail(400, 'invalid_input');
     if (Array.isArray(body.changes) && await changesDone(r.id, body.changes)) return getOrder(r.id, user);
     if (s.merchant_state !== 'preparing' || !['requested', 'searching', 'assigned', 'at_pickup'].includes(r.status)) fail(409, 'shop_state');
     if (await db.one("SELECT 1 FROM shop_changes WHERE order_id = ? AND status = 'pending'", r.id)) fail(409, 'change_pending');
@@ -1462,7 +1463,6 @@ export function registerShop(route: Register, deps: ShopDeps) {
 
     const lines = await linesOf(r.id);
     const activeLines = new Map(lines.filter(l => !l.removed).map(l => [l.id, l]));
-    const seenLineIds = new Set<number>();
     const items: Row[] = [];
     const specs: { lineId: number; kind: 'removal' | 'weight' | 'substitution'; policy: ShopPolicy; fromAgorot: number; toAgorot: number }[] = [];
 
@@ -1471,8 +1471,6 @@ export function registerShop(route: Register, deps: ShopDeps) {
       const changeBody = entry as Row;
       if (typeof changeBody.lineId !== 'number' || !Number.isSafeInteger(changeBody.lineId) || changeBody.lineId <= 0) fail(400, 'invalid_input');
       const lineId = changeBody.lineId;
-      if (seenLineIds.has(lineId)) fail(400, 'invalid_input');
-      seenLineIds.add(lineId);
       const line = activeLines.get(lineId) ?? fail(404, 'not_found');
       const fromAgorot = line.finalAgorot ?? line.estimateAgorot;
 
