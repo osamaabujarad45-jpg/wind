@@ -5910,6 +5910,7 @@ const supportTx = <T>(work: () => Promise<T>) => persistence.scope(async () => {
 const needSupportActor = async (user: User, lock = false) => { need(user, 'admin'); needStaff(await staffActor(persistence, user, lock), fail, 'support'); };
 const supportInbox = registerSupportRoutes(route, { one, all, run, fail, text, limit: (key, maximum, windowMs) => limit(key, maximum, windowMs),
   limitKey: id => identityKey('support', id), queuePush,
+  pairBlocked: (orderId, driverId) => orderPairBlocked(persistence, orderId, driverId),
   holdPerson: async id => !!(await one(`SELECT id FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%'${persistence.backend === 'postgres' ? ' FOR KEY SHARE' : ''}`, id)),
   staffIds: supportStaffIds,
   tx: supportTx,

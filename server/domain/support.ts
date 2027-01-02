@@ -27,6 +27,8 @@ type Deps = {
   holdPerson: (userId: number) => Promise<boolean>;
   /** Support staff to tell about a new conversation (support or platform scope, active). */
   staffIds: () => Promise<number[]>;
+  /** True when the order's customer and driver are pair-blocked in either direction. */
+  pairBlocked?: (orderId: number, driverId: number) => Promise<boolean>;
   /** Run writes in one transaction (BEGIN IMMEDIATE on SQLite serializes racing first messages). */
   tx: <T>(work: () => Promise<T>) => Promise<T>;
 };
@@ -44,6 +46,14 @@ const LIST_PAGE = 100;
 const LIST_MAX = 1000;
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const SLA_MS = HOUR;
+const LOST_ITEM_WINDOW_MS = DAY;
+const LOST_ITEM_EVENT = 'LOST_ITEM_REPORTED';
+
+const contactWindowStart = (order: Row) => {
+  const updated = Number(order.updated_at ?? 0);
+  const completed = order.completed_at == null ? updated : Number(order.completed_at);
+  return Math.min(updated, completed);
+};
 
 /** 0599123456 → 059 ••• 3456: lists never show a whole number (admin.md: full number on the person's page only). */
 export const maskPhone = (phone: unknown) => {
@@ -108,13 +118,31 @@ async function resolveOwnOrder(deps: Pick<Deps, 'one' | 'fail'>, user: User, ord
   return order ? id : deps.fail(404, 'not_found');
 }
 
-async function resolveLostItemOrder(deps: Pick<Deps, 'one' | 'fail'>, user: User, orderId: unknown) {
+type LostItemOrder = { id: number; driverId: number | null };
+
+async function resolveLostItemOrder(deps: Pick<Deps, 'one' | 'fail'>, user: User, orderId: unknown): Promise<LostItemOrder> {
   const id = positiveId(orderId) ?? deps.fail(400, 'invalid_input');
   // TRK-11: only the customer reports a lost item; the captain is the one told, never the reporter.
-  const order = await deps.one('SELECT o.id, o.status, o.driver_id FROM orders o WHERE o.id = ? AND o.customer_id = ?', id, user.id);
+  const order = await deps.one('SELECT o.id, o.status, o.driver_id, o.updated_at, o.completed_at FROM orders o WHERE o.id = ? AND o.customer_id = ?', id, user.id);
   if (!order) return deps.fail(404, 'not_found');
   if (!finishedStatuses.includes(order.status as (typeof finishedStatuses)[number])) deps.fail(409, 'not_finished');
+  if (Date.now() - contactWindowStart(order) > LOST_ITEM_WINDOW_MS) deps.fail(409, 'lost_item_window_closed');
   return { id, driverId: order.driver_id == null ? null : Number(order.driver_id) };
+}
+
+async function hasLostItemCase(deps: Pick<Deps, 'one'>, userId: number, orderId: number) {
+  return !!await deps.one('SELECT 1 FROM security_events WHERE actor_id = ? AND order_id = ? AND action = ? LIMIT 1',
+    userId, orderId, LOST_ITEM_EVENT);
+}
+
+async function recordLostItemCase(deps: Pick<Deps, 'run'>, userId: number, orderId: number, now: number) {
+  await deps.run('INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?)',
+    userId, orderId, LOST_ITEM_EVENT, '{}', now);
+}
+
+async function shouldPushLostItemCaptain(deps: Pick<Deps, 'pairBlocked'>, userId: number, lostOrder: LostItemOrder) {
+  if (lostOrder.driverId == null || lostOrder.driverId === userId) return false;
+  return !(deps.pairBlocked && await deps.pairBlocked(lostOrder.id, lostOrder.driverId));
 }
 
 async function applyThreadTags(deps: Pick<Deps, 'one' | 'run' | 'fail'>, threadId: number, unique: string[], expectedUnique: string | null) {
@@ -198,17 +226,21 @@ export function registerSupportRoutes(route: Register, deps: Deps) {
     if (!thread) return fail(409, 'try_again');
     // Re-read tags after the thread row lock (UPDATE above) so concurrent PostgreSQL sends serialize cleanly.
     const currentTags = lostOrder ? tagsOf((await one('SELECT tags FROM support_threads WHERE id = ?', thread.id))?.tags) : [];
-    // One captain push per lost-item case: the first lost-item message about this order in this conversation.
-    const newCase = !!lostOrder && !(currentTags.includes('lost_item')
-      && await one('SELECT 1 FROM support_messages WHERE thread_id = ? AND order_id = ?', thread.id, lostOrder.id));
+    // One captain push per lost-item case across all threads for this customer and order (prevents spam after close/reopen).
+    const newCase = !!lostOrder && !await hasLostItemCase(deps, user.id, lostOrder.id);
     // The message keeps its own order: a second order raised in the same conversation stays visible to staff.
     await run('INSERT INTO support_messages (thread_id, sender_id, from_staff, body, created_at, request_id, order_id) VALUES (?, ?, 0, ?, ?, ?, ?)',
       thread.id, user.id, text, now, requestId, orderId);
     if (lostOrder) {
       const tags = SUPPORT_TAGS.filter(tag => tag === 'lost_item' || currentTags.includes(tag));
       await run('UPDATE support_threads SET tags = ? WHERE id = ?', tags.join(','), thread.id);
-      // Reuse the existing 'support' push kind (preserving the locked push text budget and installed-client compatibility).
-      if (newCase && lostOrder.driverId != null) await deps.queuePush([lostOrder.driverId], 'support', lostOrder.id);
+      if (newCase) {
+        await recordLostItemCase(deps, user.id, lostOrder.id, now);
+        // Reuse the existing 'support' push kind (preserving the locked push text budget and installed-client compatibility).
+        if (await shouldPushLostItemCaptain(deps, user.id, lostOrder)) {
+          await deps.queuePush([lostOrder.driverId!], 'support', lostOrder.id);
+        }
+      }
     }
     // A new conversation tells the staff once; follow-ups show in the inbox count instead of a push each.
     if (opened) await deps.queuePush((await deps.staffIds()).filter(id => id !== user.id), 'attention', 0, '/admin/support');

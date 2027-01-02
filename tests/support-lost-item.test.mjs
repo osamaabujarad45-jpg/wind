@@ -142,7 +142,141 @@ try {
   } });
   await settle();
   assert.deepEqual((await supportPushes(captain.user.id)).map(data => data.order), [finished.id, back.id]);
-  console.log(`${postgres ? 'PostgreSQL' : 'SQLite'} support lost item: ownership, finished status, staff tag, captain push and replay passed`);
+
+  // Cancelled trip is refused (409 not_finished).
+  const cancelled = await call('/orders', { token: customer.token, body: { ...input, detail: 'Cancelled trip', quotedPrice: quote(defaultSettings, input) } });
+  await finish(cancelled.id, captain.user.id, 'cancelled');
+  const cancelledResp = await call('/support/messages', { token: customer.token, body: {
+    body: 'Lost item on cancelled trip', requestId: randomUUID(), topic: 'lost_item', orderId: cancelled.id,
+  }, expect: 409 });
+  assert.equal(cancelledResp.error, 'not_finished');
+
+  // Removing the lost_item tag + closing the thread + re-reporting the same order must NOT push the captain again.
+  await call(`/admin/support/${first.thread.id}/tags`, { token: admin.token, body: { tags: ['payment'] } });
+  const beforeClose = await call(`/admin/support/${first.thread.id}`, { token: admin.token });
+  const latestMsgId = Math.max(...beforeClose.messages.map(m => m.id));
+  await call(`/admin/support/${first.thread.id}/close`, { token: admin.token, body: { seen: latestMsgId } });
+  const reopened = await call('/support/messages', { token: customer.token, body: {
+    body: 'Still looking for my keys', requestId: randomUUID(), topic: 'lost_item', orderId: finished.id,
+  } });
+  assert.notEqual(reopened.thread.id, first.thread.id, 'new thread opens after staff closed the old one');
+  assert.equal(await tagsOf(reopened.thread.id), 'lost_item');
+  await settle();
+  assert.deepEqual((await supportPushes(captain.user.id)).map(data => data.order), [finished.id, back.id],
+    're-reporting after tag removal and close must not push the captain a second time');
+
+  // An ordinary message about Order B inside a thread already tagged lost_item for Order A must NOT suppress
+  // Order B's first genuine lost-item captain push.
+  const orderB = await call('/orders', { token: customer.token, body: { ...input, detail: 'Order B after ordinary msg', quotedPrice: quote(defaultSettings, input) } });
+  await finish(orderB.id, captain.user.id, 'completed');
+  await call('/support/messages', { token: customer.token, body: {
+    body: 'Quick question about delivery time on Order B', requestId: randomUUID(), orderId: orderB.id,
+  } });
+  await settle();
+  assert.deepEqual((await supportPushes(captain.user.id)).map(data => data.order), [finished.id, back.id],
+    'ordinary message about Order B must not push the captain');
+  await call('/support/messages', { token: customer.token, body: {
+    body: 'Actually left my glasses on Order B', requestId: randomUUID(), topic: 'lost_item', orderId: orderB.id,
+  } });
+  await settle();
+  assert.deepEqual((await supportPushes(captain.user.id)).map(data => data.order), [finished.id, back.id, orderB.id],
+    'first genuine lost-item report for Order B must still push its captain once');
+
+  // Time boundary: just inside 24h succeeds; just past 24h refuses new lost-item reports, while receipt stays readable,
+  // extra contact rights expire independently, and replay/follow-up still work.
+  const DAY = 24 * 3_600_000;
+  const now = Date.now();
+  const nearEnd = await call('/orders', { token: customer.token, body: { ...input, detail: 'Inside window', quotedPrice: quote(defaultSettings, input) } });
+  await persistence.run('UPDATE orders SET driver_id = ?, status = ?, completed_at = ?, updated_at = ? WHERE id = ?',
+    captain.user.id, 'completed', now - (DAY - 60_000), now - (DAY - 60_000), nearEnd.id);
+  const nearReqId = randomUUID();
+  await call('/support/messages', { token: customer.token, body: {
+    body: 'Left umbrella just inside 24h', requestId: nearReqId, topic: 'lost_item', orderId: nearEnd.id,
+  } });
+  await settle();
+  assert.deepEqual((await supportPushes(captain.user.id)).map(data => data.order), [finished.id, back.id, orderB.id, nearEnd.id]);
+
+  // Share token created before finishing: verify it never leaks contact info or reopens tracking past 24h.
+  const tracked = await call('/orders', { token: customer.token, body: { ...input, detail: 'Tracked lost item', quotedPrice: quote(defaultSettings, input) } });
+  const shared = await call(`/orders/${tracked.id}/share`, { token: customer.token, body: {} });
+  const shareToken = shared.path.split('/').pop();
+  await persistence.run('UPDATE orders SET driver_id = ?, status = ?, completed_at = ?, updated_at = ? WHERE id = ?',
+    captain.user.id, 'completed', now - (DAY - 60_000), now - (DAY - 60_000), tracked.id);
+  const trackInside = await call(`/track/${shareToken}`, { method: 'GET' });
+  assert.equal(trackInside.driver, null, 'finished share link exposes no driver');
+  assert.equal(trackInside.driverLocation, null, 'finished share link exposes no live location');
+  assert.equal(JSON.stringify(trackInside).includes('0599160002'), false, 'no customer phone on share link');
+  assert.equal(JSON.stringify(trackInside).includes('0599160004'), false, 'no captain phone on share link');
+  await call('/support/messages', { token: customer.token, body: {
+    body: 'Left jacket in tracked trip', requestId: randomUUID(), topic: 'lost_item', orderId: tracked.id,
+  } });
+  await settle();
+
+  // Push completed_at just past 24h and bump updated_at forward (simulating a later dispute tick).
+  const expired = now - (DAY + 60_000);
+  await persistence.run('UPDATE orders SET completed_at = ?, updated_at = ? WHERE id = ?', expired, now, tracked.id);
+  await persistence.run('UPDATE orders SET completed_at = ?, updated_at = ? WHERE id = ?', expired, expired, nearEnd.id);
+  const lateResp = await call('/support/messages', { token: customer.token, body: {
+    body: 'Too late for new lost-item push', requestId: randomUUID(), topic: 'lost_item', orderId: nearEnd.id,
+  }, expect: 409 });
+  assert.equal(lateResp.error, 'lost_item_window_closed');
+
+  // Replay of the inside-window requestId still succeeds without pushing again.
+  await call('/support/messages', { token: customer.token, body: {
+    body: 'Left umbrella just inside 24h', requestId: nearReqId, topic: 'lost_item', orderId: nearEnd.id,
+  } });
+  await settle();
+  assert.equal((await supportPushes(captain.user.id)).length, 5, 'expired replay must not send another push');
+
+  // Receipt stays readable, extra contact rights expire independently, and live location stays absent.
+  const custReceipt = await call(`/orders/${tracked.id}`, { token: customer.token });
+  assert.equal(custReceipt.status, 'completed');
+  assert.equal(custReceipt.driverLocation, null);
+  assert.equal(custReceipt.driverPhone, undefined);
+  assert.equal(custReceipt.contact, null);
+  assert.equal(custReceipt.pickupContact, null);
+  assert.equal(custReceipt.recipientPhone, null);
+  const capReceipt = await call(`/orders/${tracked.id}`, { token: captain.token });
+  assert.equal(capReceipt.status, 'completed');
+  assert.equal(capReceipt.driverLocation, null);
+  assert.equal(capReceipt.contact, null);
+  assert.equal(capReceipt.pickupContact, null);
+  assert.equal(capReceipt.recipientPhone, null);
+  const adminReceipt = await call(`/orders/${tracked.id}`, { token: admin.token });
+  assert.equal(adminReceipt.contact, '0599160002', 'support retains contact visibility after window expires');
+
+  // Public share link is expired past 24h from completed_at even when updated_at was bumped.
+  await call(`/track/${shareToken}`, { method: 'GET', expect: 404 });
+  if (postgres) {
+    await call(`/track/${shareToken}/realtime`, { method: 'GET', expect: 404 });
+  }
+
+  // Ordinary follow-up to Wind support without topic:'lost_item' still works after 24h so customer can follow their case.
+  await call('/support/messages', { token: customer.token, body: {
+    body: 'Checking in with support on the jacket case', requestId: randomUUID(), orderId: tracked.id,
+  } });
+
+  // Pair-blocked customer/driver: lost-item case still opens for support, pushes NO captain, and withholds post-trip phones.
+  const blockedOrder = await call('/orders', { token: customer.token, body: { ...input, detail: 'Pair blocked', quotedPrice: quote(defaultSettings, input) } });
+  await finish(blockedOrder.id, captain.user.id, 'completed');
+  await call(`/orders/${blockedOrder.id}/pair-block`, { token: customer.token, body: { blocked: true } });
+  const blockedMsg = await call('/support/messages', { token: customer.token, body: {
+    body: 'Left notebook in pair-blocked trip', requestId: randomUUID(), topic: 'lost_item', orderId: blockedOrder.id,
+  } });
+  assert.equal(await tagsOf(blockedMsg.thread.id), 'lost_item');
+  await settle();
+  assert.equal((await supportPushes(captain.user.id)).length, 5, 'pair-blocked captain must NOT receive a push');
+  const blockedCustView = await call(`/orders/${blockedOrder.id}`, { token: customer.token });
+  assert.equal(blockedCustView.status, 'completed');
+  assert.equal(blockedCustView.driverPhone, undefined, 'pair-blocked customer receipt hides captain phone');
+  assert.equal(blockedCustView.contact, null);
+  const blockedCapView = await call(`/orders/${blockedOrder.id}`, { token: captain.token });
+  assert.equal(blockedCapView.status, 'completed');
+  assert.equal(blockedCapView.contact, null, 'pair-blocked captain receipt hides customer phone');
+  const blockedAdminView = await call(`/orders/${blockedOrder.id}`, { token: admin.token });
+  assert.equal(blockedAdminView.contact, '0599160002', 'admin retains contact info to mediate pair-blocked lost item');
+
+  console.log(`${postgres ? 'PostgreSQL' : 'SQLite'} support lost item: ownership, finished status, window boundary, pair-block, close/re-report, track expiry, staff tag, captain push and replay passed`);
 } finally {
   await shutdown();
   globalThis.fetch = realFetch;
