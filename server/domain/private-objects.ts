@@ -62,10 +62,18 @@ const isExpiredObject = (object: Row, now: number) => Number(object.retention_un
 const isOrderMember = (order: Row, actor: Actor) =>
   actor.id === Number(order.customer_id) || actor.id === Number(order.driver_id);
 
-async function canReviewDocuments(db: Persistence, actor: Actor): Promise<boolean> {
-  if (actor.role !== 'admin') return false;
-  const role = staffRoleOf(await staffActor(db, actor));
-  return role === 'platform_admin' || role === 'driver_reviewer';
+const ORDER_PROOF_STAFF_ROLES = new Set(['platform_admin', 'support', 'safety', 'driver_reviewer']);
+
+function canReadPurpose(role: string, purpose: string): boolean {
+  if (role === 'platform_admin') return true;
+  if (purpose === 'document') return role === 'driver_reviewer';
+  return role === 'support' || role === 'safety';
+}
+
+async function liveStaffRole(db: Persistence, actor: Actor): Promise<string | null> {
+  if (actor.role !== 'admin') return null;
+  const current = await staffActor(db, actor);
+  return current.role === 'admin' ? staffRoleOf(current) : null;
 }
 
 export class PrivateObjects {
@@ -87,8 +95,9 @@ export class PrivateObjects {
   }
   private async assertAccess(order: Row, actor: Actor, purpose?: string) {
     if (isOrderMember(order, actor)) return;
-    if (actor.role !== 'admin') this.fail(403, 'forbidden');
-    if (purpose === 'document' && !(await canReviewDocuments(this.db, actor))) this.fail(403, 'forbidden');
+    const role = await liveStaffRole(this.db, actor);
+    if (!role) this.fail(403, 'forbidden');
+    if (purpose ? !canReadPurpose(role, purpose) : !ORDER_PROOF_STAFF_ROLES.has(role)) this.fail(403, 'forbidden');
   }
 
   async upload(actor: Actor, orderId: number, body: Row) {
@@ -133,8 +142,9 @@ export class PrivateObjects {
     await this.assertAccess(order, actor);
     const now = Date.now();
     const rows = await this.db.all('SELECT * FROM private_objects WHERE order_id=? AND retention_until>? ORDER BY created_at,id', orderId, now);
-    const hideDocuments = !isOrderMember(order, actor) && !(await canReviewDocuments(this.db, actor));
-    return (hideDocuments ? rows.filter(row => row.purpose !== 'document') : rows).map(serializeObject);
+    if (isOrderMember(order, actor)) return rows.map(serializeObject);
+    const role = await liveStaffRole(this.db, actor);
+    return rows.filter(row => !!role && canReadPurpose(role, String(row.purpose))).map(serializeObject);
   }
 
   async mintRead(actor: Actor, orderId: number, objectId: string) {

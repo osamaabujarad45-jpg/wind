@@ -49,7 +49,7 @@ for (const [attempt, laterAsk] of [[1, true], [2, false]]) {
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-recipient-return-'));
 process.env.DB_PATH = join(dir, 'test.db');
-process.env.WIND_ENABLED_SERVICES = 'parcel,ride';
+process.env.WIND_ENABLED_SERVICES = 'parcel,ride,freight';
 delete process.env.OSRM_URL;
 const { shutdown, server, promote } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, resolve));
@@ -181,7 +181,67 @@ try {
   assert.equal((await call(`/orders/${third.id}/return-request`, { token: sender.token, expect: 409, body: {} })).error, 'cannot_request_return',
     'an old return request cannot be acknowledged after pickup was cancelled');
   assert.equal((await call(`/orders/${third.id}/recipient`, { token: sender.token, expect: 409, body: { recipientPhone: '0599800015' } })).error, 'cannot_edit_recipient', 'a cancelled parcel keeps its recipient');
-  console.log('Recipient-edit and return-request checks passed: sender-only edits, pickup-gated idempotent return ask, finished orders closed.');
+  // ---- Ticket #29: freight parity, multi-piece 5-strike lock, proof-reset cap, damaged return & custody ----
+  const vanDriver = await call('/auth/register', { body: { phone: '0599800005', name: 'VanDriver', password: 'secret1', role: 'driver', vehicle: 'van' } });
+  await call(`/admin/users/${vanDriver.user.id}/approve`, { token: admin.token, body: {} });
+  const freightInput = { service: 'freight', pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small', shared: false,
+    pickupPoint: { latitude: 31.9022, longitude: 35.2063 }, dropoffPoint: { latitude: 32.2211, longitude: 35.2544 },
+    pickupNote: 'Warehouse', dropoffNote: 'Site', contact: '0599800002', detail: 'Pallets', recipientName: 'Nadia', recipientPhone: '0599800020' };
+  const { price: freightPrice } = await call('/price', { token: sender.token, body: freightInput });
+  let freightOrder = await call('/orders', { token: sender.token, body: { ...freightInput, quotedPrice: freightPrice, requestId: randomUUID() } });
+  const freightEdited = await call(`/orders/${freightOrder.id}/recipient`, { token: sender.token, body: { recipientName: 'Tamer', recipientPhone: '0599800021' } });
+  assert.deepEqual([freightEdited.recipientName, freightEdited.recipientPhone], ['Tamer', '0599800021'], 'freight sender can edit recipient');
+  assert.equal((await call(`/orders/${freightOrder.id}/return-request`, { token: sender.token, expect: 409, body: {} })).error, 'cannot_request_return', 'freight return gated after pickup');
+  freightOrder = await call(`/jobs/${freightOrder.id}/accept`, { token: vanDriver.token, body: {} });
+  freightOrder = await call(`/orders/${freightOrder.id}/advance`, { token: vanDriver.token, body: { expectedStatus: 'assigned', requestId: randomUUID() } });
+  freightOrder = await call(`/orders/${freightOrder.id}/advance`, { token: vanDriver.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID() } });
+  const freightReturnAsk = await call(`/orders/${freightOrder.id}/return-request`, { token: sender.token, body: {} });
+  assert.ok(freightReturnAsk.returnRequestedAt > 0, 'freight sender can request return in transit');
+  await call(`/orders/${freightOrder.id}/exception`, { token: vanDriver.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), reason: 'absent', note: 'No receiver' } });
+  const freightHeld = await call(`/orders/${freightOrder.id}`, { token: sender.token });
+  assert.deepEqual(freightHeld.resendHold, { attempt: 1, allowed: true }, 'freight sender sees resendHold on hold');
+  const freightResent = await call(`/orders/${freightOrder.id}/resend-request`, { token: sender.token, body: { attempt: 1 } });
+  assert.ok(freightResent.resendRequestedAt > 0, 'freight sender can ask for reattempt');
+
+  // Multi-piece parcel: 5 failed codes -> proof_locked -> support reset (capped at 2) -> damaged exception -> return completion -> custody chain.
+  const multiInput = { ...parcel, pieceCount: 3, recipientName: 'Mona', recipientPhone: '0599800022' };
+  const { price: multiPrice } = await call('/price', { token: sender.token, body: multiInput });
+  let multi = await call('/orders', { token: sender.token, body: { ...multiInput, quotedPrice: multiPrice, requestId: randomUUID() } });
+  assert.equal(multi.pieceCount, 3, 'multi-piece count stored');
+  const multiHandoverCode = multi.handoverCode;
+  multi = await call(`/jobs/${multi.id}/accept`, { token: driver.token, body: {} });
+  multi = await call(`/orders/${multi.id}/advance`, { token: driver.token, body: { expectedStatus: 'assigned', requestId: randomUUID() } });
+  multi = await call(`/orders/${multi.id}/advance`, { token: driver.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID() } });
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await call(`/orders/${multi.id}/advance`, { token: driver.token, expect: 400, body: { expectedStatus: 'in_transit', requestId: randomUUID(), code: '0000' } })).error, 'wrong_code');
+  }
+  assert.equal((await call(`/orders/${multi.id}`, { token: sender.token })).proofLocked, true, 'sender sees proofLocked after 5 misses');
+  assert.equal((await call(`/orders/${multi.id}`, { token: driver.token })).proofLocked, true, 'assigned captain sees proofLocked after 5 misses');
+  assert.equal((await call(`/orders/${multi.id}`, { token: admin.token })).proofLocked, true, 'support sees proofLocked after 5 misses');
+  assert.equal((await call(`/orders/${multi.id}/advance`, { token: driver.token, expect: 409, body: { expectedStatus: 'in_transit', requestId: randomUUID(), code: multiHandoverCode } })).error, 'proof_locked');
+  assert.equal((await call(`/admin/orders/${multi.id}/proof-reset`, { token: driver.token, expect: 403, body: { reason: 'Driver cannot self reset' } })).error, 'forbidden');
+  await call(`/admin/orders/${multi.id}/proof-reset`, { token: admin.token, body: { reason: 'Sender confirmed code by phone' } });
+  assert.equal((await call(`/orders/${multi.id}`, { token: driver.token })).proofLocked, undefined, 'proofLocked cleared after support reset');
+  await call(`/admin/orders/${multi.id}/proof-reset`, { token: admin.token, body: { reason: 'Second verified support reset' } });
+  assert.equal((await call(`/admin/orders/${multi.id}/proof-reset`, { token: admin.token, expect: 409, body: { reason: 'Third reset must fail' } })).error, 'proof_reset_limit');
+  await call(`/orders/${multi.id}/exception`, { token: driver.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), reason: 'damaged', note: 'Broken seal on box' } });
+  assert.equal((await call(`/orders/${multi.id}/resend-request`, { token: sender.token, expect: 409, body: {} })).error, 'cannot_resend', 'damaged parcel cannot request resend');
+  await call(`/admin/orders/${multi.id}/resolve`, { token: admin.token, body: { action: 'return', reason: 'Damaged seal requires return' } });
+  const multiReturning = await call(`/orders/${multi.id}`, { token: sender.token });
+  assert.equal(multiReturning.status, 'returning');
+  assert.match(multiReturning.returnCode, /^\d{4}$/);
+  assert.equal((await call(`/orders/${multi.id}/recipient`, { token: sender.token, expect: 409, body: { recipientPhone: '0599800023' } })).error, 'cannot_edit_recipient', 'returning parcel cannot edit recipient');
+  assert.equal((await call(`/orders/${multi.id}/return-request`, { token: sender.token, expect: 409, body: {} })).error, 'cannot_request_return', 'returning parcel rejects return-request');
+  const multiReturned = await call(`/orders/${multi.id}/advance`, { token: driver.token, body: { expectedStatus: 'returning', requestId: randomUUID(), code: multiReturning.returnCode } });
+  assert.equal(multiReturned.status, 'returned');
+  assert.equal((await call(`/orders/${multi.id}`, { token: sender.token })).returnCode, null, 'returnCode cleared after return completes');
+  const senderCustody = await call(`/orders/${multi.id}/custody`, { token: sender.token });
+  assert.ok(senderCustody.steps.some(s => s.kind === 'held' && s.reason === 'damaged'), 'custody chain records damaged hold');
+  assert.ok(senderCustody.steps.some(s => s.kind === 'returned'), 'custody chain records return completion');
+  assert.equal((await call(`/orders/${multi.id}/custody`, { token: driver.token, expect: 404 })).error, 'not_found', 'driver cannot read custody chain');
+  assert.equal((await call(`/orders/${multi.id}/custody`, { token: other.token, expect: 404 })).error, 'not_found', 'stranger cannot read custody chain');
+
+  console.log('Recipient-edit and return-request checks passed: sender-only edits, freight parity, 5-strike lock/reset cap, damaged return, custody chain, finished orders closed.');
 } finally {
   await shutdown();
   rmSync(dir, { recursive: true, force: true });

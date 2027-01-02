@@ -68,6 +68,29 @@ try {
   assert.equal(reviewerUpload.purpose, 'document', 'driver_reviewer can upload document proof');
   const reviewerGrant = await f.call(`/orders/${order.id}/objects/${doc.id}/read`, { token: reviewerStaff.token, body: {} });
   assert.equal((await f.call(`/orders/${order.id}/objects/${doc.id}/content?readToken=${reviewerGrant.token}`, { token: reviewerStaff.token })).sha256, sha256(docBytes), 'assigned driver_reviewer reads document proof');
+  const reviewerList = await f.call(`/orders/${order.id}/objects`, { token: reviewerStaff.token });
+  assert.ok(reviewerList.every(item => item.purpose === 'document'), 'driver_reviewer only lists document proofs, not condition-photo/signature');
+  assert.equal((await f.call(`/orders/${order.id}/objects/${uploaded.id}/read`, { token: reviewerStaff.token, body: {}, expect: 403 })).error, 'forbidden', 'driver_reviewer cannot read condition-photo');
+  const supportPhotoGrant = await f.call(`/orders/${order.id}/objects/${uploaded.id}/read`, { token: supportStaff.token, body: {} });
+  assert.equal((await f.call(`/orders/${order.id}/objects/${uploaded.id}/content?readToken=${supportPhotoGrant.token}`, { token: supportStaff.token })).sha256, sha256(goodBytes), 'support reads condition-photo proof');
+  const financeStaff = await f.account('admin');
+  await f.db.run("UPDATE users SET staff_role='finance' WHERE id=?", financeStaff.user.id);
+  assert.equal((await f.call(`/orders/${order.id}/objects`, { token: financeStaff.token, expect: 403 })).error, 'forbidden', 'unrelated finance staff cannot list order proofs');
+  assert.equal((await f.call(`/orders/${order.id}/objects/${uploaded.id}/read`, { token: financeStaff.token, body: {}, expect: 403 })).error, 'forbidden', 'unrelated finance staff cannot read condition-photo');
+  const blockedAdmin = await f.account('admin');
+  await f.db.run("UPDATE users SET staff_role='support' WHERE id=?", blockedAdmin.user.id);
+  const preBlockGrant = await f.call(`/orders/${order.id}/objects/${uploaded.id}/read`, { token: blockedAdmin.token, body: {} });
+  await f.db.run("UPDATE users SET status='blocked' WHERE id=?", blockedAdmin.user.id);
+  assert.equal((await f.call(`/orders/${order.id}/objects/${uploaded.id}/content?readToken=${preBlockGrant.token}`, { token: blockedAdmin.token, expect: 403 })).error, 'forbidden', 'blocked admin loses access even to existing read grant');
+  // Released captain loses proof access immediately, including pre-release read tokens.
+  const relOrder = await f.book();
+  await f.call(`/jobs/${relOrder.id}/accept`, { token: f.d2.token, body: {} });
+  const relPhoto = await f.call(`/orders/${relOrder.id}/objects`, { token: f.d2.token, body: payload(goodBytes) });
+  const relGrant = await f.call(`/orders/${relOrder.id}/objects/${relPhoto.id}/read`, { token: f.d2.token, body: {} });
+  await f.call(`/orders/${relOrder.id}/release`, { token: f.d2.token, body: {} });
+  assert.equal((await f.call(`/orders/${relOrder.id}/objects`, { token: f.d2.token, expect: 403 })).error, 'forbidden', 'released captain cannot list proofs');
+  assert.equal((await f.call(`/orders/${relOrder.id}/objects/${relPhoto.id}/read`, { token: f.d2.token, body: {}, expect: 403 })).error, 'forbidden', 'released captain cannot mint proof read grant');
+  assert.equal((await f.call(`/orders/${relOrder.id}/objects/${relPhoto.id}/content?readToken=${relGrant.token}`, { token: f.d2.token, expect: 403 })).error, 'forbidden', 'released captain loses pre-release read token access');
   // After retention expiry: hidden from list, mintRead and existing valid token fail closed (404).
   const liveDocGrant = await f.call(`/orders/${order.id}/objects/${doc.id}/read`, { token: f.customer.token, body: {} });
   await f.db.run('UPDATE private_objects SET retention_until=? WHERE id=?::uuid', Date.now() - 1000, doc.id);

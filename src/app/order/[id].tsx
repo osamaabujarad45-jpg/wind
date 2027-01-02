@@ -716,7 +716,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     ? `${dirMark}${fill(order.pickupCode ? c.pickupCodeGiveTitle : c.pickupAtDoorTitle, { captain: isolate(order.driverName ?? c.driver) })}`
     : '';
   const hasMessageTool = live && canChat && activeStatuses.includes(order.status) && (mine || (isCustomer && !!order.driverName));
-  const parcelManageable = isCustomer && order.service === 'parcel' && !finishedStatuses.includes(order.status) && order.status !== 'cancelled' && order.status !== 'returning';
+  const parcelManageable = isCustomer && (order.service === 'parcel' || order.service === 'freight') && !finishedStatuses.includes(order.status) && order.status !== 'cancelled' && order.status !== 'returning';
   // Support physically took the goods before any return started: the server's flag decides who may record it and when (owner private
   // admin; in transit, held, or a shop order after the merchant handover). The order moves to returning; a safety hold stays open.
   const goodsDecision = isAdmin && (order.status === 'on_hold' || order.status !== 'returning' && order.canSupportTakeover) && <Card tone="warn">

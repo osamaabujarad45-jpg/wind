@@ -664,7 +664,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
   const shopAccepted = shopMerchant && shopRecord?.accepted_at != null && shopRecord?.merchant_state != null;
   const shopCustomerWindow = shopAccepted && shopRecord?.merchant_state !== 'handed_over' && !['in_transit', 'completed', 'cancelled', 'returning', 'returned'].includes(String(r.status));
   // SHIP-08: expose no event history to the sender; they need only this hold's decision.
-  const delivery = (viewer.role === 'admin' || personal && r.service === 'parcel')
+  const delivery = (viewer.role === 'admin' || personal && shippingOrder(r))
     && r.status === 'on_hold' && shippingOrder(r) && exceptionReasons.includes(r.exception_reason)
     ? batch ? deliveryDecision(batch.deliveries.get(r.id)) : await deliveryPolicy(r.id) : undefined;
   const blocks = batch?.pairBlocks ?? await orderPairBlocks(persistence, [r], viewer.id);
@@ -715,7 +715,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
       && { proofVersion: Number(r.safety_latest) }),
     // SHIP-08: a parcel or freight delivery failure may be reattempted twice; a support hold is not a delivery attempt.
     ...(viewer.role === 'admin' && delivery && { reattemptAllowed: delivery.allowed }),
-    ...(personal && r.service === 'parcel' && delivery && {
+    ...(personal && shippingOrder(r) && delivery && {
       resendHold: { attempt: delivery.attempt, allowed: delivery.allowed },
     }),
     // Support took the goods from this assignment's captain mid-return (CUSTODY_TAKEN): the captain's return code no longer closes
