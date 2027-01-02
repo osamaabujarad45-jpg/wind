@@ -4,6 +4,20 @@ import { readFile } from 'node:fs/promises';
 import { chromium, firefox, webkit } from 'playwright';
 
 const origin = 'http://127.0.0.1:4188';
+const apk = {
+  version: '1.1.22', versionCode: 82, bytes: 1048576, file: 'wind-1.1.22-vc82.apk',
+  sha256: 'a'.repeat(64),
+  signerSha256: '5947bab05b2173ee99fc29a817e94070e71e15f93ae2c6681fcdce5e08403a2c',
+};
+
+async function checkDownload(page) {
+  await page.locator('#apk-meta').filter({ hasText: '1.1.22 (82)' }).waitFor();
+  const link = page.locator('#apk');
+  assert.equal(await link.getAttribute('href'), '/download/' + apk.file);
+  assert.equal(await link.getAttribute('download'), apk.file);
+  assert.equal(await page.locator('#apk-sha').textContent(), 'SHA-256 ' + apk.sha256);
+}
+
 const assets = new Map([
   ['/install.html', 'text/html; charset=utf-8'], ['/install.js', 'text/javascript'], ['/install.css', 'text/css'],
   ['/icons/icon-192.png', 'image/png'], ['/icons/apple-touch-icon.png', 'image/png'],
@@ -20,7 +34,7 @@ for (const engine of [chromium, firefox, webkit]) {
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== origin) return route.abort();
-      if (url.pathname === '/download/latest.json') return route.fulfill({ json: { version: 'QA', bytes: 1048576 } });
+      if (url.pathname === '/download/latest.json') return route.fulfill({ json: apk });
       // Chromium, Firefox and WebKit request this conventional optional asset even without a link.
       if (url.pathname === '/favicon.ico') return route.fulfill({ status: 204, body: '' });
       const contentType = assets.get(url.pathname);
@@ -33,7 +47,6 @@ for (const engine of [chromium, firefox, webkit]) {
     });
     await page.goto(origin + '/install.html');
     await page.getByRole('button', { name: 'Read in English' }).waitFor();
-    await page.locator('#apk-meta').filter({ hasText: 'QA' }).waitFor();
     const check = async (language, direction, title) => {
       assert.deepEqual(await page.evaluate(() => [document.documentElement.lang, document.dir]), [language, direction]);
       assert.equal(await page.title(), title);
@@ -43,7 +56,7 @@ for (const engine of [chromium, firefox, webkit]) {
       assert.ok(await page.locator('#ios-updates').isVisible());
       assert.ok(await page.locator('#ios-push-guide').isVisible());
       assert.equal(await page.locator('#iphone a.action').getAttribute('href'), '/');
-      assert.equal(await page.locator('#apk').getAttribute('href'), '/download/wind.apk');
+      await checkDownload(page);
       const rendered = await page.evaluate(async () => {
         await document.fonts.ready;
         return { fits: document.documentElement.scrollWidth <= innerWidth,
