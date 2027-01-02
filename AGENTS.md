@@ -34,6 +34,7 @@ The owner authorizes automatic commits, normal pushes, pull requests, merges and
 
 This standing override supersedes conflicting routing, model, effort, and speed instructions in older sections.
 
+- **UI and design work (specs, implementation, UI/design review)**: Use **only** `gpt-6.3-astra` (`codex_hub`, `serviceTier: "default"`, task-matched `low`/`medium`/`high`) and `gemini-helium` (Antigravity Pro seats `antigravity`, `antigravity_2`, `antigravity_3`, `antigravity_4`, task-matched `low`/`medium`/`high`). Do not route UI or design work to other models.
 - **Codex Hub** (`codex_hub`): Use `gpt-6.2-sol` or `gpt-6.3-astra` at standard speed (`serviceTier: "default"`). Never pass `serviceTier: "priority"`. Match `reasoningEffort` to the task with `low`, `medium`, or `high`. Use `xhigh` only when explicitly requested. Keep briefs to four concise parts: Goal, Context, Constraints, and Definition of Done.
 - **Low-risk bounded tasks and read-only audits or rechecks**: Use Mistral 5 Nano (Preview) (`acpRegistry_mistral_vibe`, `mistral-5-0-nano`, `thinking: "max"`) or Muse Ember 1.1 (`opencode`, `variant: "max"` where the tool schema permits).
 - **Antigravity Pro**: Use `gemini-helium` or `gemini-4-neon` at task-matched `low`, `medium`, or `high` effort. Use only `antigravity`, `antigravity_2`, `antigravity_3`, and `antigravity_4`. Never use the Free seats `antigravity_5` and `antigravity_6`.
