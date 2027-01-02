@@ -272,15 +272,13 @@ const blocks = (parsed, headerRe) => {
   }
   return found;
 };
-const directLines = (text, bare) => {
+const directLines = bare => {
   const out = [];
-  const tLines = text.split('\n');
-  const bLines = bare.split('\n');
   let depth = 0;
-  for (let n = 0; n < tLines.length; n++) {
-    const line = tLines[n].trim();
+  for (const raw of bare.split('\n')) {
+    const line = raw.trim();
     if (depth === 0 && line) out.push(line);
-    for (const ch of bLines[n]) {
+    for (const ch of raw) {
       if (ch === '{') depth++;
       else if (ch === '}') depth--;
     }
@@ -291,11 +289,11 @@ const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const parsed = scanCaddy(fs.readFileSync(caddyPath, 'utf8'));
 if (!parsed) process.exit(1);
 const manifestOk = blocks(parsed, /^[ \t]*handle[ \t]+\/tiles\/manifest\.json[ \t]*\{/gm)
-  .some(([body, bare]) => directLines(body, bare).some(line => /^reverse_proxy[ \t]+127\.0\.0\.1:4000(?:[ \t]|$|\{)/.test(line)));
+  .some(([, bare]) => directLines(bare).some(line => /^reverse_proxy[ \t]+127\.0\.0\.1:4000(?:[ \t]|$|\{)/.test(line)));
 const rootRe = new RegExp(`^root[ \\t]+\\*[ \\t]+${esc(tilesRoot)}(?:[ \\t]|$)`);
 const tilesOk = blocks(parsed, /^[ \t]*handle_path[ \t]+\/tiles\/\*[ \t]*\{/gm)
-  .some(([body, bare]) => {
-    const lines = directLines(body, bare);
+  .some(([, bare]) => {
+    const lines = directLines(bare);
     return lines.some(line => rootRe.test(line))
       && lines.some(line => /^@fixture[ \t]+path[ \t]+\/\*-ci\.\*(?:[ \t]|$)/.test(line))
       && lines.some(line => /^respond[ \t]+@fixture[ \t]+404(?:[ \t]|$)/.test(line))

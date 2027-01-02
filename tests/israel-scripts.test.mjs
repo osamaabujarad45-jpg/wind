@@ -585,6 +585,8 @@ try {
   assert.equal(spawnSync(node, ['-', mapConfig, tileStore], { input: caddyChecker, encoding: 'utf8' }).status, 0, 'quoted #, {, } do not corrupt comment stripping or block depth');
   writeFileSync(mapConfig, realCaddyfile.replace(`root * ${tileStore}`, `root * /tmp/wrong # root * ${tileStore}`));
   assert.equal(spawnSync(node, ['-', mapConfig, tileStore], { input: caddyChecker, encoding: 'utf8' }).status, 1, 'unquoted # still strips comments');
+  writeFileSync(mapConfig, realCaddyfile.replace(/^\t\tfile_server$/m, '\t\theader X-Note `ignored\nfile_server\n`'));
+  assert.equal(spawnSync(node, ['-', mapConfig, tileStore], { input: caddyChecker, encoding: 'utf8' }).status, 1, 'multiline backtick string cannot impersonate file_server');
   writeFileSync(mapConfig, realCaddyfile);
   const invalidMap = run(install, release(), { FAKE_MAP_INVALID: '1' });
   assert.match(invalidMap.err, /invalid production map/);
