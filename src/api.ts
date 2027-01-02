@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { useFocusEffect } from 'expo-router';
-import { ApiError, apiSessionRevision, configureOwnerDeviceToken, errorCode, request } from './api-client';
+import { ApiError, apiSessionRevision, configureOwnerDeviceToken, errorCode, request, subscribeApiSessionRevision } from './api-client';
 import { subscribeReached } from './api-signals.ts';
 import { cacheOrderSummaries } from './offline-recovery';
 import {
@@ -81,6 +81,26 @@ const MAX_OFFLINE_BACKOFF_MS = 20_000;
 // updating, instead of a blank page: the captain's address and phone and the customer's code are what the two people at the door need.
 const lastDetails = new Map<string, unknown>();
 let lastList: unknown[] = [], lastRevision = 0, lastReadAt = 0;
+function clearOrderCache() {
+  lastDetails.clear();
+  lastList = [];
+  lastReadAt = 0;
+}
+function bindSessionReset(onReset: () => void): () => void {
+  let seen = apiSessionRevision();
+  return subscribeApiSessionRevision(() => {
+    const next = apiSessionRevision();
+    if (next === seen) return;
+    seen = next;
+    onReset();
+  });
+}
+subscribeApiSessionRevision(() => {
+  const revision = apiSessionRevision();
+  if (revision === lastRevision) return;
+  lastRevision = revision;
+  clearOrderCache();
+});
 const LAST_KNOWN_MS = 6 * 60 * 60_000;
 const orderPath = /^\/orders\/(\d+)(?:\?|$)/;
 const activeOnlyPath = /[?&]active=1(?:&|$)/;
@@ -148,19 +168,30 @@ export function nextPollDelayMs(baseMs: number, failures: number, retryAfterMs?:
   return exponential;
 }
 
+function isSessionStale(requestRevision: number): boolean {
+  return requestRevision !== apiSessionRevision();
+}
+
+type KeepApiResultArgs = {
+  refetchOnFocus: boolean;
+  inFlightVal: number | null;
+  current: number;
+  generationVal: number;
+  latest: string | null;
+  target: string;
+};
+
+function shouldKeepApiResult({ refetchOnFocus, inFlightVal, current, generationVal, latest, target }: KeepApiResultArgs): boolean {
+  const paidFor = !refetchOnFocus && inFlightVal === current && (latest === target || latest === null);
+  return paidFor || (current === generationVal && latest === target);
+}
+
 // Loads on focus and, with pollMs, refreshes while the screen stays focused.
 // The poll pauses while the app is in the background (battery, server load), backs off after a failure and stops on a
 // refusal that cannot fix itself (a revoked session, a deleted order): the screen shows the reason.
 // ponytail: polling; switch to websockets/SSE if request volume becomes a cost.
 export function useApi<T>(path: string | null, pollMs?: number, options?: { refetchOnFocus?: boolean; canLoad?: () => boolean }) {
-  // Billable endpoints (a Google display route) must load once per path and never again on an app-foreground
-  // bounce: rerenders and refocuses are not reasons to bill (T08's trigger policy). Free endpoints keep the
-  // default refresh-on-focus.
-  // Per mount: a remount asks once more, and a renderer flip does only when the preview URL differs from the one already
-  // held. The paid-trigger policy allows both as a shown preview. No cache of paid answers: Google's Routes policy restricts
-  // caching route content.
   const refetchOnFocus = options?.refetchOnFocus ?? true;
-  // A resume listener may run before React has committed a hint's expiry. Recheck at send time.
   const canLoad = options?.canLoad;
   const loaded = useRef<string | null>(null);
   const lastRawRef = useRef<{ path: string; raw: string } | null>(null);
@@ -172,104 +203,101 @@ export function useApi<T>(path: string | null, pollMs?: number, options?: { refe
   const latestPath = useRef(path);
   useEffect(() => { latestPath.current = path; }, [path]);
   const inFlight = useRef<number | null>(null);
+  const dropResultFor = useCallback((target: string) => {
+    if (lastRawRef.current?.path === target) lastRawRef.current = null;
+    setResult(previous => previous?.path === target ? undefined : previous);
+  }, []);
+  const clearHookState = useCallback(() => {
+    generation.current++; loaded.current = null;
+    lastRawRef.current = null; hasErrorRef.current = false;
+    setResult(undefined); setError(undefined);
+  }, []);
+  useEffect(() => bindSessionReset(clearHookState), [clearHookState]);
+  const applySuccess = useCallback((target: string, next: T) => {
+    lastRetryAfterRef.current = undefined;
+    const rawText = serializedPayload(next);
+    if (lastRawRef.current?.path !== target || lastRawRef.current.raw !== rawText) {
+      lastRawRef.current = { path: target, raw: rawText };
+      setResult({ path: target, value: next });
+    }
+    if (hasErrorRef.current) { hasErrorRef.current = false; setError(undefined); }
+  }, []);
   const load = useCallback(async (force = false) => {
-    // An action awaits the reload of the render it started in. If the screen has moved on (a new search), reloading the
-    // old path would discard the new path's answer and leave a spinner with nothing to end it: refresh what is shown now.
     const target = force ? latestPath.current : path;
     if (!target || (canLoad && !canLoad())) return undefined;
     if (inFlight.current === generation.current) {
       if (!force) return undefined;
-      generation.current++; // a manual refresh must not wait for an older snapshot
+      generation.current++;
     }
-    const current = generation.current;
+    const current = generation.current, requestRevision = apiSessionRevision();
     inFlight.current = current;
     try {
       const next = await api<T>(target);
-      // A billable answer is already paid for. The newest request's answer landing during a background bounce (the path is
-      // null, or back) is kept, because coming back does not ask again. Any other answer only counts if nothing newer started.
-      const paidFor = !refetchOnFocus && inFlight.current === current && (latestPath.current === target || latestPath.current === null);
-      if (paidFor || (current === generation.current && latestPath.current === target)) {
-        lastRetryAfterRef.current = undefined;
-        const rawText = serializedPayload(next);
-        if (lastRawRef.current?.path !== target || lastRawRef.current.raw !== rawText) {
-          lastRawRef.current = { path: target, raw: rawText };
-          setResult({ path: target, value: next });
-        }
-        if (hasErrorRef.current) {
-          hasErrorRef.current = false;
-          setError(undefined);
-        }
+      if (isSessionStale(requestRevision)) return 'session_changed';
+      if (shouldKeepApiResult({ refetchOnFocus, inFlightVal: inFlight.current, current, generationVal: generation.current, latest: latestPath.current, target })) {
+        applySuccess(target, next);
       }
       return undefined;
     } catch (e) {
       const code = errorCode(e);
+      if (isSessionStale(requestRevision)) return 'session_changed';
       if (current !== generation.current || latestPath.current !== target) {
-        if (inFlight.current === current && loaded.current === target) loaded.current = null; // nothing was kept, so the next focus may ask again
+        if (inFlight.current === current && loaded.current === target) loaded.current = null;
         return undefined;
       }
       lastRetryAfterRef.current = e instanceof ApiError ? e.retryAfterMs : undefined;
       const known = lastRawRef.current?.path === target || !['network', 'server_error', 'unavailable'].includes(code) ? undefined : lastKnownOrder(target);
-      if (known) {
-        lastRawRef.current = { path: target, raw: serializedPayload(known) };
-        setResult({ path: target, value: known as T });
-      }
-      // Keep the last snapshot for transient failures, but never display data after access is revoked.
-      if (terminal(code)) {
-        if (lastRawRef.current?.path === target) lastRawRef.current = null;
-        setResult(previous => previous?.path === target ? undefined : previous);
-        forgetOrder(target);
-      }
+      if (known) { lastRawRef.current = { path: target, raw: serializedPayload(known) }; setResult({ path: target, value: known as T }); }
+      if (terminal(code)) { dropResultFor(target); forgetOrder(target); }
       hasErrorRef.current = true;
       setError({ path: target, value: code });
       return code;
     } finally { if (inFlight.current === current) inFlight.current = null; }
-  }, [path, refetchOnFocus, canLoad]);
+  }, [path, refetchOnFocus, canLoad, applySuccess, dropResultFor]);
   useFocusEffect(useCallback(() => {
     generation.current++;
-    // A null path (a backgrounded Google approach) is not a new path: coming back to the same URL must not bill again.
     const firstForPath = path !== null && loaded.current !== path;
     if (path !== null) loaded.current = path;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let stopped = false, pending = false, foreground = true, failures = 0, woken = false;
+    let stopped = false, pending = false, foreground = true, failures = 0, woken = false, tickSeq = 0;
     lastRetryAfterRef.current = undefined;
     const clear = () => { if (timer) { clearTimeout(timer); timer = undefined; } };
     const tick = async () => {
       if (stopped || pending) return;
+      const seq = tickSeq;
       pending = true;
       const code = await load();
+      if (seq !== tickSeq) return;
       pending = false;
       if (stopped || !foreground || (canLoad && !canLoad())) return;
+      if (code === 'session_changed') { failures = 0; woken = false; lastRetryAfterRef.current = undefined; void tick(); return; }
       if (code === undefined) { failures = 0; woken = false; lastRetryAfterRef.current = undefined; } else failures++;
-      if (code && terminal(code)) { failures = 0; return; } // a revoked session or a gone order: polling again cannot help
+      if (code && terminal(code)) { failures = 0; return; }
       const base = pollMs ?? 0;
       if (!base) return;
       timer = setTimeout(tick, nextPollDelayMs(base, failures, lastRetryAfterRef.current,
         code === 'network' ? Math.max(base, MAX_OFFLINE_BACKOFF_MS) : undefined));
     };
     if (firstForPath || refetchOnFocus) void tick();
-    // A backgrounded app must not keep the radio busy; the first poll on return brings the screen up to date —
-    // unless refetching this path costs money, in which case the next real change (a new pin pair) reloads it.
     const subscription = AppState.addEventListener('change', state => {
       foreground = state === 'active';
-      if (foreground) {
-        failures = 0;
-        lastRetryAfterRef.current = undefined;
-        clear();
-        if (!pending && refetchOnFocus) void tick();
-      } else clear();
+      if (foreground) { failures = 0; lastRetryAfterRef.current = undefined; clear(); if (!pending && refetchOnFocus) void tick(); }
+      else clear();
     });
-    // Another request got through: catch up now. Once per run of failures, so an endpoint that keeps failing still backs off.
     const reached = subscribeReached(() => {
       if (stopped || pending || !foreground || !failures || woken || !refetchOnFocus) return;
-      woken = true;
-      clear();
-      void tick();
+      woken = true; clear(); void tick();
     });
-    return () => { stopped = true; clear(); reached(); subscription.remove(); generation.current++; };
+    const sessionChanged = bindSessionReset(() => {
+      failures = 0; woken = false; lastRetryAfterRef.current = undefined; clear();
+      pending = false; tickSeq++;
+      if (!stopped && foreground) void tick();
+    });
+    return () => { stopped = true; clear(); reached(); sessionChanged(); subscription.remove(); generation.current++; };
   }, [load, pollMs, refetchOnFocus, path, canLoad]));
   const setData = useCallback((next: T) => {
     if (path !== latestPath.current) return;
-    generation.current++; // an acknowledged action wins over a poll that started before it
+    generation.current++;
     if (path) {
       lastRawRef.current = { path, raw: serializedPayload(next) };
       setResult({ path, value: next });
@@ -291,6 +319,7 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
   const pendingRef = useRef<AbortController | null>(null);
   const repollRef = useRef<(() => void) | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => bindSessionReset(() => { setFix(undefined); }), []);
   useEffect(() => {
     if (stateTagRef.current === stateTag) return;
     stateTagRef.current = stateTag;
@@ -376,6 +405,11 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
       clearTimeout(timer); timerRef.current = null;
       void poll();
     });
+    const sessionChanged = bindSessionReset(() => {
+      since = 0; failures = 0; woken = false; lastFixRaw = null; orderChangeSeq = 0;
+      pausePolling(); setFix(undefined);
+      if (!stopped && foreground) void poll();
+    });
     repollRef.current = () => { clearTimeout(timer); timer = undefined; timerRef.current = null; void poll(); };
     void poll();
     return () => {
@@ -384,6 +418,7 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
       pausePolling();
       repollRef.current = null;
       reached();
+      sessionChanged();
       subscription.remove();
     };
   }, [path]));

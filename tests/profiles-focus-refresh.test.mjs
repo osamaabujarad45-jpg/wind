@@ -120,7 +120,12 @@ function harness({ initialMe = makeMe(), notice = undefined, apiHandler = async 
     '../api': {
       api: (path, body) => apiHandler(path, body),
       ApiError: FakeApiError,
+      apiSessionRevision: () => 1,
+      errorCode: e => e instanceof FakeApiError ? e.message : 'server_error',
       SUPPORT_URL: '',
+    },
+    '../push-route': {
+      normalizePushUrl: raw => typeof raw === 'string' && /^\/(?!\/)[^\\#\s]*$/.test(raw) ? raw : null,
     },
     '../model': model,
     '../session': {
@@ -163,6 +168,7 @@ function harness({ initialMe = makeMe(), notice = undefined, apiHandler = async 
   };
 
   modules['../profile-switch'] = loadModule('../src/profile-switch.tsx');
+  modules['../profile-notice'] = loadModule('../src/profile-notice.ts');
   const Profiles = loadModule('../src/app/profiles.tsx').default;
 
   let activeFocusFn = null;
@@ -591,6 +597,9 @@ test('DOT-N6: authenticated phoneTest QA SessionProvider performs zero /auth/log
     },
     'react-native': { KeyboardAvoidingView: 'KeyboardAvoidingView', Linking: { openURL: noop }, Platform: { OS: 'android' }, View: 'View' },
     '../api': s.sharedApi,
+    '../push-route': {
+      normalizePushUrl: raw => typeof raw === 'string' && /^\/(?!\/)[^\\#\s]*$/.test(raw) ? raw : null,
+    },
     '../model': model,
     '../session': { useSession: () => s.sessionValue },
     '../theme-context': { useTheme: () => ({ palette: { warn: '#8A5A00', card: '#FFFFFF' }, colors: {}, shadow: {} }) },
@@ -613,6 +622,7 @@ test('DOT-N6: authenticated phoneTest QA SessionProvider performs zero /auth/log
     return mod.exports;
   };
   profileMods['../profile-switch'] = loadProfileMod('../src/profile-switch.tsx');
+  profileMods['../profile-notice'] = loadProfileMod('../src/profile-notice.ts');
   const Profiles = loadProfileMod('../src/app/profiles.tsx').default;
 
   const blurProfiles = () => { for (const clean of focusCleanups.splice(0)) clean?.(); activeFocusFn = null; };

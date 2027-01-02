@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { initializeSqlite } from '../server/db/sqlite-schema.ts';
+import { switchSessionMode } from '../server/domain/session-mode.ts';
 import { initializeSqliteModeSwitching } from '../server/db/account-profiles.ts';
 import { initializePostgres } from '../server/db/postgres-schema.ts';
 import { importSnapshot, readSnapshot } from '../server/migrate.ts';
@@ -171,6 +172,42 @@ try {
   await persistence.run("UPDATE users SET phone = 'deleted-3', status = 'blocked', vehicle = NULL, plate = NULL WHERE id = 3");
   assert.equal(await persistence.one('SELECT user_id FROM captain_profiles WHERE user_id=3'), undefined);
   assert.equal((await persistence.one('SELECT captain_state FROM users WHERE id=3')).captain_state, null);
+  // Ticket #26: re-asserting the same active mode must still enforce role/service authority.
+  await test('switchSessionMode rejects staying in captain or shop mode after authority is lost', async () => {
+    const fail = (status, code) => { throw Object.assign(new Error(code), { status }); };
+    const makeDb = ({ account, session, merchant = null }) => ({
+      backend: 'sqlite',
+      one: async sql => {
+        if (sql.includes('FROM users')) return account;
+        if (sql.includes('FROM sessions')) return session;
+        if (sql.includes('FROM merchants')) return merchant;
+        return null;
+      },
+      run: async () => { throw new Error('unexpected write'); },
+    });
+    const ts = Date.now();
+    await assert.rejects(
+      () => switchSessionMode(
+        makeDb({
+          account: { id: 1, role: 'customer', status: 'active', captain_state: null },
+          session: { user_id: 1, token_hash: 'h', active_mode: 'captain', mode_revision: 2, created_at: ts, last_seen_at: ts },
+        }),
+        'h', 1, 'captain', 2, true, fail,
+      ),
+      error => error.status === 403 && error.message === 'profile_not_active',
+    );
+    await assert.rejects(
+      () => switchSessionMode(
+        makeDb({
+          account: { id: 1, role: 'customer', status: 'active', captain_state: null },
+          session: { user_id: 1, token_hash: 'h', active_mode: 'shop', mode_revision: 3, created_at: ts, last_seen_at: ts },
+          merchant: { id: 9 },
+        }),
+        'h', 1, 'shop', 3, false, fail,
+      ),
+      error => error.status === 403 && error.message === 'profile_not_active',
+    );
+  });
   console.log(`Profile preview and legacy migration passed on ${persistence.backend}`);
 } finally {
   await runtime?.shutdown();

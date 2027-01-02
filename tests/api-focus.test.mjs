@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
 // Exercise the real hook's focus/AppState callbacks without a renderer or device.
-const state = { refs: [], cursor: 0, calls: [], sets: [], summaries: [], hook: null, listener: null, focus: null };
+const state = { refs: [], cursor: 0, calls: [], sets: [], summaries: [], hook: null, listener: null, focus: null, revision: 0, revListeners: new Set() };
 globalThis.__apiFocusTest = state;
 const modules = {
   react: `const s=globalThis.__apiFocusTest;
@@ -20,7 +20,7 @@ const modules = {
   './api-client': `const s=globalThis.__apiFocusTest;export const request=async (url,body,method,signal)=>{s.calls.push(url);
     if(s.liveRequest)return s.liveRequest(url,signal);if(s.gate)await s.gate;return new URL(url).pathname==='/api/orders'?[]:{};};
     export const errorCode=error=>error.message;export class ApiError extends Error{};
-    export const apiSessionCredential=()=>null;export const apiSessionRevision=()=>0;export const configureApi=()=>{};export const configureOwnerDeviceToken=()=>{};export const invalidateApiSessionActions=()=>{};`,
+    export const apiSessionCredential=()=>null;export const apiSessionRevision=()=>s.revision;export const subscribeApiSessionRevision=fn=>{s.revListeners.add(fn);return()=>s.revListeners.delete(fn);};export const configureApi=()=>{};export const configureOwnerDeviceToken=()=>{};export const invalidateApiSessionActions=()=>{};`,
   './owner-device': `export const isOwnerControlAndroidTarget=()=>false;export const loadOrProvisionOwnerDeviceToken=async()=>{};export const provisionOwnerDeviceTokenFromUrl=async()=>{};`,
   './web-storage': `export const webGet=()=>null;export const webSet=()=>{};`,
   './offline-recovery': `export const cacheOrderSummaries=(orders,replace)=>{globalThis.__apiFocusTest.summaries.push({orders,replace});return Promise.resolve();};`,
@@ -299,4 +299,48 @@ try {
   }
   assert.equal(state.listener, null, 'leaving unsubscribes from foreground changes');
   console.log('Live tracking lifecycle: one held request, no background timer, and resume from the last accepted fix');
+
+  // Ticket #26: session revision change immediately clears cached order details and drops mounted useApi data even while blurred.
+  const revClearSets = [];
+  state.liveRequest = async url => new URL(url).pathname === '/api/orders/77' ? { id: 77, status: 'assigned', updatedAt: 50 } : [];
+  await api('/orders/77');
+  cleanup = render('/orders/77');
+  await flush();
+  cleanup(); // simulate blur while component stays mounted
+  const beforeBlurRev = state.sets.length;
+  state.revision++;
+  for (const notify of state.revListeners) notify();
+  await flush();
+  revClearSets.push(...state.sets.slice(beforeBlurRev));
+  assert.equal(revClearSets.includes(undefined), true, 'blurred useApi clears mounted state on session revision change');
+  state.liveRequest = async () => { throw new Error('network'); };
+  const setsAfterRevChange = state.sets.length;
+  cleanup = render('/orders/77');
+  await flush();
+  cleanup();
+  assert.equal(state.sets.slice(setsAfterRevChange).some(entry => entry?.path === '/orders/77' && entry.value?.id === 77), false, 'order detail cache is cleared immediately on session revision change');
+  // Ticket #26: session replacement during an in-flight focused request starts a fresh poll for the new session.
+  let releaseStale;
+  const staleInFlight = new Promise(resolve => { releaseStale = resolve; });
+  let reqCount = 0;
+  state.liveRequest = async url => {
+    reqCount++;
+    if (reqCount === 1) { await staleInFlight; return { id: 88, owner: 'old' }; }
+    return { id: 88, owner: 'new' };
+  };
+  const callsBeforeSwap = state.calls.length;
+  cleanup = render('/orders/88');
+  await flush();
+  assert.equal(state.calls.length, callsBeforeSwap + 1, 'initial focused request started');
+  state.revision++;
+  for (const notify of state.revListeners) notify();
+  await flush();
+  assert.equal(state.calls.length, callsBeforeSwap + 2, 'new session starts a fresh poll immediately without waiting for stale in-flight request');
+  const setsBeforeStaleResolve = state.sets.length;
+  releaseStale();
+  await flush();
+  assert.equal(state.sets.slice(setsBeforeStaleResolve).some(entry => entry?.value?.owner === 'old'), false, 'stale in-flight response never overwrites replacement session');
+  cleanup();
+  state.liveRequest = null;
+  console.log('Session revision change: order cache and mounted hook state cleared');
 } finally { hooks.deregister(); delete globalThis.__apiFocusTest; }

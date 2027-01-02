@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { KeyboardAvoidingView, Platform, View } from 'react-native';
-import { api, ApiError, SUPPORT_URL } from '../api';
+import { api, apiSessionRevision, errorCode, SUPPORT_URL } from '../api';
 import { isolate, type AccountMode } from '../model';
+import { parseNoticeRef, useProfileNoticeRoute } from '../profile-notice';
 import { captainStateLabel, shopStateLabel, useProfileSwitch } from '../profile-switch';
 import { ProfileRow } from '../profile-row';
 import { useSession } from '../session';
@@ -10,6 +11,16 @@ import { space } from '../theme';
 import { BoundedFooter, Button, ErrorText, Field, fill, Header, ListGroup, ListRow, Screen, Txt, useCopy } from '../ui';
 
 const home = { personal: '/', captain: '/driver', shop: '/merchant' } as const;
+
+function useResetOnIdentityChange(userId: number | undefined, mode: AccountMode | undefined, reset: () => void) {
+  const prevIdentity = useRef<{ userId?: number; mode?: AccountMode }>({ userId, mode });
+  useEffect(() => {
+    const prev = prevIdentity.current;
+    if (prev.userId === userId && prev.mode === mode) return;
+    prevIdentity.current = { userId, mode };
+    reset();
+  }, [userId, mode, reset]);
+}
 
 export default function Profiles() {
   const { me, refreshAccount } = useSession();
@@ -32,11 +43,24 @@ export default function Profiles() {
   const mounted = useRef(true);
   const focused = useRef(false);
   const pendingRefresh = useRef<null | 'focused' | 'always'>(null);
-  const validNotice = typeof noticeRef === 'string' && /^[A-Za-z0-9_-]{24}$/.test(noticeRef) ? noticeRef : null;
+  const { valid: validNotice } = parseNoticeRef(noticeRef);
   const hasProfile = !!profile;
+  const userId = me?.user.id;
+  const mode = profile?.mode;
   const focusGate = useRef({ hasProfile, validNotice, done });
   useEffect(() => { focusGate.current = { hasProfile, validNotice, done }; });
   useEffect(() => () => { mounted.current = false; }, []);
+  const resetTransient = useCallback(() => {
+    setPageError('');
+    setNotice('');
+    setTargetNotice(null);
+    setPassword('');
+    setSigningOut(false);
+    setStatusOpen(false);
+    setConfirm(null);
+    setDone(null);
+  }, [setConfirm, setDone]);
+  useResetOnIdentityChange(userId, mode, resetTransient);
   const refreshOnce = useCallback((onlyWhileFocused = false) => {
     if (sending.current) return;
     if (refreshing.current) {
@@ -61,9 +85,10 @@ export default function Profiles() {
     })();
   }, [refreshAccount]);
 
-  useEffect(() => {
-    if (done && profile?.mode === done && !noticeRef) router.replace(home[done]);
-  }, [done, profile?.mode, noticeRef]);
+  useProfileNoticeRoute({
+    noticeRef, validNotice, mode, done, setDone, setTargetNotice, setPageError, refreshOnce,
+    unavailableText: c.profileUpdateUnavailable,
+  });
 
   // Refocusing the mounted switcher pulls fresh server-authorized Captain/Shop state without polling or duplicating in-flight refreshes.
   useFocusEffect(useCallback(() => {
@@ -76,33 +101,6 @@ export default function Profiles() {
     };
   }, [refreshOnce]));
 
-  const mode = profile?.mode;
-  useEffect(() => {
-    if (!mode || !validNotice) return;
-    let current = true;
-    void api<{ mode: AccountMode; path: string | null }>(`/session/notifications?ref=${validNotice}`).then(target => {
-      if (!current) return;
-      if (target.path) router.replace(target.path as never);
-      else { setTargetNotice({ ref: validNotice, mode: target.mode }); refreshOnce(); }
-    }, cause => {
-      if (!current) return;
-      if (cause instanceof ApiError && cause.status === 404) {
-        setDone(null);
-        setTargetNotice(null);
-        setPageError(c.profileUpdateUnavailable);
-        router.setParams({ notice: undefined });
-        refreshOnce();
-      } else if (done === mode) router.replace(home[mode]);
-      else {
-        setTargetNotice(null);
-        setPageError(c.profileUpdateUnavailable);
-        router.setParams({ notice: undefined });
-        refreshOnce();
-      }
-    });
-    return () => { current = false; };
-  }, [done, setDone, mode, validNotice, refreshOnce, c.profileUpdateUnavailable]);
-
   if (!profile) return <Redirect href="/" />;
   // "Current · Online": which profile is in use, then what is happening in it.
   const rowState = (mode: AccountMode, ...state: (string | undefined)[]) =>
@@ -111,10 +109,14 @@ export default function Profiles() {
     ? profile.captainOnline ? c.captainOnline : c.captainOffline : captainStateLabel(c, profile.captain.state);
   async function endOtherSessions() {
     if (sending.current || !password) return;
+    const revision = apiSessionRevision();
     sending.current = true; setSessionBusy(true); setPageError('');
-    try { await api('/session/other-phones', { password }); setSigningOut(false); setNotice(c.profileEndSessionsDone); }
-    catch (e) { setPageError(err(e)); }
-    finally { setPassword(''); sending.current = false; setSessionBusy(false); }
+    try {
+      await api('/session/other-phones', { password });
+      if (revision === apiSessionRevision()) { setSigningOut(false); setNotice(c.profileEndSessionsDone); }
+    } catch (e) {
+      if (revision === apiSessionRevision() && errorCode(e) !== 'session_changed') setPageError(err(e));
+    } finally { setPassword(''); sending.current = false; setSessionBusy(false); }
   }
   const workInHand = profile.mode === 'captain' && profile.workInHand;
   const updateTitle = noticeMode && noticeMode !== profile.mode
@@ -156,7 +158,7 @@ export default function Profiles() {
       <View style={{ marginBottom: space[3] }}>
         {rows.map(row => <Fragment key={row.mode}>{row.node}</Fragment>)}
       </View>
-      {!noticeRef && profile.updates?.ref && <ListGroup><ListRow icon="notifications-outline"
+      {!validNotice && profile.updates?.ref && <ListGroup><ListRow icon="notifications-outline"
         label={fill(c.profileUpdatesWaiting, { n: profile.updates.count })} disabled={busy}
         onPress={() => router.replace({ pathname: '/profiles', params: { notice: profile.updates!.ref! } })} /></ListGroup>}
       {confirm && !workInHand && primary !== 'confirm' && <View style={{ gap: 8, marginBottom: 16 }}>

@@ -23,6 +23,16 @@ type AuthField = 'name' | 'phone' | 'email' | 'password' | 'plate' | 'code' | 'c
 /** Refusals that are about one field. Anything else (wrong password, no connection, blocked) is about the whole form. */
 const fieldOf: Partial<Record<string, AuthField>> = { invalid_phone: 'phone', phone_taken: 'phone', invalid_email: 'email', email_taken: 'email', weak_password: 'password', invalid_plate: 'plate', wrong_email_code: 'code', consent_required: 'consent' };
 
+type ResetLoginResult = { data: (Me & { token: string }) | null; blockedError: unknown };
+
+async function attemptResetAutoLogin(identifier: string, password: string): Promise<ResetLoginResult> {
+  try {
+    return { data: await api<Me & { token: string }>('/auth/login', { identifier, password }), blockedError: null };
+  } catch (loginError) {
+    return { data: null, blockedError: errorCode(loginError) === 'blocked' ? loginError : null };
+  }
+}
+
 export default function Auth() {
   const { palette } = useTheme();
   const { signIn, language, setLanguage } = useSession();
@@ -146,10 +156,12 @@ export default function Auth() {
         if (emailResetLink) await api('/auth/reset/link', { identifier: phone, mailboxProof: code.trim(), password });
         else await api('/auth/reset', { identifier: phone, code, password });
         // Then a normal sign-in, through every login gate. The code is spent either way: if this fails, say so on sign-in.
-        const data = await api<Me & { token: string }>('/auth/login', { identifier: phone, password }).catch(() => null);
-        haptic.success();
-        if (data) return await signIn(data);
-        setMode('in'); setPassword(''); setResetSent(false); setCode(''); setNotice(c.resetDone); setBusy(false);
+        const { data, blockedError } = await attemptResetAutoLogin(phone, password);
+        if (data) { haptic.success(); return await signIn(data); }
+        setMode('in'); setPassword(''); setResetSent(false); setCode('');
+        if (blockedError) { haptic.error(); showError(blockedError); }
+        else { haptic.success(); setNotice(c.resetDone); }
+        setBusy(false);
       } catch (e) {
         haptic.error();
         showError(e);
@@ -225,7 +237,7 @@ export default function Auth() {
       }
     });
   }
-  // Never reuse a login secret, reset proof or consent on another form.
+  // Never reuse a login secret, reset proof, registration draft or consent on another form.
   function changeMode(next: typeof mode) {
     if (busy) return;
     setMode(next);
@@ -235,7 +247,15 @@ export default function Auth() {
     setConsent(false);
     setError('');
     setNotice('');
-    if (next === 'up' && !isValidPhone(phone)) setPhone('');
+    if (next !== 'up') {
+      setName('');
+      setEmail('');
+      setPlate('');
+      setRole('customer');
+      setVehicle('car');
+    } else if (!isValidPhone(phone)) {
+      setPhone('');
+    }
   }
 
   const authBlocked = blocked && !!error && !!supportUrl;
@@ -264,8 +284,8 @@ export default function Auth() {
       </View>
     </Screen>
   </KeyboardAvoidingView>;
-  if (mode === 'phone') return <PhoneRecovery gate={phoneGate} onBack={() => { setMode('in'); setError(''); }}
-    onDone={text => { setMode('in'); setPassword(''); setError(''); setNotice(text); }} layout={(content, action) => renderScreen(<>{content}{action}</>)} />;
+  if (mode === 'phone') return <PhoneRecovery gate={phoneGate} onBack={() => changeMode('in')}
+    onDone={text => { changeMode('in'); setNotice(text); }} layout={(content, action) => renderScreen(<>{content}{action}</>)} />;
   const waitReason = wait > 0 ? fill(c.phone_resend_wait, { t: clock(wait) }) : undefined;
   if (mode === 'reset') return renderScreen(<>
     <Txt style={{ marginBottom: space[4] }}>{emailResetLink ? (resetSent ? c.resetLinkSent : c.resetLinkBody) : resetSent ? c.resetSent : c.resetBody}</Txt>
