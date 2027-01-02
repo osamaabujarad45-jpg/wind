@@ -273,6 +273,18 @@ try {
     await new Promise(r => setImmediate(r));
     const after2 = render('/orders/7/live?driver=9', 'tag-2');
     assert.equal(after2.value, null, 'explicit null driverLocation clears stale value');
+
+    // Terminal not_found revocation surfaces revoked/matchEnded immediately and schedules no reconnect timer
+    const timersBeforeRevoke = timers.length;
+    timers.at(-1).fn();
+    assert.equal(requests.length, 3);
+    requests[2].reject(new ApiError('not_found'));
+    await new Promise(r => setImmediate(r));
+    const afterRevoke = render('/orders/7/live?driver=9', 'tag-2');
+    assert.equal(afterRevoke.value, null, 'revoked live stream clears driverLocation');
+    assert.equal(afterRevoke.matchEnded, true, 'revoked live stream marks matchEnded');
+    assert.equal(afterRevoke.revoked, true, 'revoked live stream marks revoked');
+    assert.equal(timers.length, timersBeforeRevoke, 'revoked live stream schedules no reconnect timer');
     cleanupFocus();
   }
 

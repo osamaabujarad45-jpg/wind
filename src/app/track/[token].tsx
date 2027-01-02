@@ -32,21 +32,26 @@ export default function TrackScreen() {
   const normalizedToken = (token ?? '').trim().toLowerCase();
   const valid = /^[a-f0-9]{64}$/.test(normalizedToken);
   const [linkFailed, setLinkFailed] = useState(false); // Maps or support would not open: say so instead of a dead tap
-  const { data: polled, error, reload } = useApi<Tracking>(valid ? `/track/${normalizedToken}` : null, 10_000);
+  const [revokedToken, setRevokedToken] = useState<string | null>(null);
+  const { data: polled, error, reload } = useApi<Tracking>(valid && revokedToken !== normalizedToken ? `/track/${normalizedToken}` : null, 10_000);
+  const revokedByPoll = error === 'not_found';
+  const revoked = revokedByPoll || revokedToken === normalizedToken;
   // Driver position over the live push; the 10 s poll carries status and revocation.
-  const livePath = valid && polled && isLiveWatchableStatus(polled.status)
+  const livePath = valid && !revoked && polled && isLiveWatchableStatus(polled.status)
     ? polled.driver ? `/track/${normalizedToken}/live?driver=${polled.driver.ref}` : `/track/${normalizedToken}/live`
     : null;
-  const live = useLiveFix<NonNullable<Tracking['driverLocation']>>(livePath, polled ? trackLiveStateTag(polled) : undefined);
-  const fresh = polled && live.value !== undefined ? newerFix(live.value, polled.driverLocation) : polled?.driverLocation;
+  const live = useLiveFix<NonNullable<Tracking['driverLocation']>>(livePath, polled && !revoked ? trackLiveStateTag(polled) : undefined);
+  const fresh = !revoked && polled && live.value !== undefined ? newerFix(live.value, polled.driverLocation) : !revoked ? polled?.driverLocation : null;
   // The server stops sending a fix after 120 s: keep the last one seen for this driver, faded as "last known",
   // instead of dropping the car (a reload or a new link starts without it).
-  const assignment = polled?.driver?.ref ?? null;
+  const assignment = !revoked ? polled?.driver?.ref ?? null : null;
   const [{ wall: now, monotonic }, setNow] = useState(() => ({ wall: Date.now(), monotonic: performance.now() }));
   const [kept, setKept] = useState<{ assignment: string | null; fix?: NonNullable<Tracking['driverLocation']>; clock?: ReturnType<typeof publicFixClock> }>();
-  if (assignment !== kept?.assignment || (fresh && fresh.updatedAt !== kept?.fix?.updatedAt))
+  if (revoked || !valid) {
+    if (kept !== undefined) setKept(undefined);
+  } else if (assignment !== kept?.assignment || (fresh && fresh.updatedAt !== kept?.fix?.updatedAt))
     setKept({ assignment, fix: fresh ?? undefined });
-  const keptFix = kept?.assignment === assignment ? kept?.fix ?? null : null;
+  const keptFix = !revoked && kept?.assignment === assignment ? kept?.fix ?? null : null;
   // Both the poll and the live channel can retain an old answer during a network failure.
   const candidate = fresh ?? keptFix;
   const fixClock = kept?.assignment === assignment ? kept.clock : undefined;
@@ -54,8 +59,11 @@ export default function TrackScreen() {
   const shown = retainedPublicFix(candidate, now, fixClock, monotonic);
   // A reassignment invalidates the snapshot's driver: hide the old car and name
   // even while the refresh that brings the new driver is failing.
-  const data = polled && { ...polled, ...(live.driverChanged ? { driver: null, driverLocation: null } : { driverLocation: shown }) };
-  const etaApi = useApi<{ eta?: JourneyEta; minutes: number | null; sharedRun?: boolean; delayed?: boolean; approach?: [number, number][]; road?: [number, number][] | null; fixUpdatedAt?: number }>(valid && shown && assignment && polled && !live.driverChanged ? `/track/${normalizedToken}/eta?journeyProtocol=1&driver=${encodeURIComponent(assignment)}&status=${encodeURIComponent(polled.status)}` : null, 15_000);
+  const data = !revoked && polled ? { ...polled, ...(live.driverChanged ? { driver: null, driverLocation: null } : { driverLocation: shown }) } : undefined;
+  const etaApi = useApi<{ eta?: JourneyEta; minutes: number | null; sharedRun?: boolean; delayed?: boolean; approach?: [number, number][]; road?: [number, number][] | null; fixUpdatedAt?: number }>(valid && !revoked && shown && assignment && polled && !live.driverChanged ? `/track/${normalizedToken}/eta?journeyProtocol=1&driver=${encodeURIComponent(assignment)}&status=${encodeURIComponent(polled.status)}` : null, 15_000);
+  const streamRevoked = !!live.revoked || etaApi.error === 'not_found';
+  if (streamRevoked && revokedToken !== normalizedToken) setRevokedToken(normalizedToken);
+  const ended = revoked || streamRevoked;
   // A fix change invalidates the ETA and its approach immediately, without adding a
   // route request for every GPS sample. The city-to-city road does not depend on that fix.
   const etaData = etaApi.data;
@@ -64,6 +72,7 @@ export default function TrackScreen() {
   // Refresh at the earlier deadline, not at the next ten-second label tick. Reconcile
   // both clocks on navigation focus and resume; a suspended app may have missed a timer.
   useFocusEffect(useCallback(() => {
+    if (ended || !valid) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = () => {
       const wall = Date.now(), elapsed = performance.now();
@@ -81,14 +90,14 @@ export default function TrackScreen() {
     const subscription = AppState.addEventListener('change', resume);
     resume(AppState.currentState ?? 'active');
     return () => { clearTimeout(timer); subscription.remove(); };
-  }, [candidate, fixClock, etaData]));
-  useEffect(() => { if (live.driverChanged || live.orderChangeSeq > 0) void reload(); }, [live.driverChanged, live.orderChangeSeq, reload]);
+  }, [candidate, ended, fixClock, etaData, valid]));
+  useEffect(() => { if (!ended && (live.driverChanged || live.orderChangeSeq > 0)) void reload(); }, [ended, live.driverChanged, live.orderChangeSeq, reload]);
   const eta = etaCurrent ? etaData?.minutes : undefined, delayed = !!etaData?.delayed;
 
   // A failed poll must not leave revoked tracking or stale GPS visible — but it must not blank the page either:
   // the last answer stays with a note that the updates are paused.
   const homeAction = <Button title={c.home} onPress={() => router.replace('/')} />;
-  if (error === 'not_found') return <Screen><Header title={c.trackTitle} /><Empty icon="link-outline" title={c.trackEnded} action={homeAction} /></Screen>;
+  if (ended) return <Screen><Header title={c.trackTitle} /><Empty icon="link-outline" title={c.trackEnded} action={homeAction} /></Screen>;
   if (!data) return <Screen><Header title={c.trackTitle} />
     {!valid ? <Empty icon="link-outline" title={c.trackEnded} action={homeAction} /> : error
       ? <Empty icon="cloud-offline-outline" title={err(error)} action={<Button title={c.retry} onPress={reload} />} />

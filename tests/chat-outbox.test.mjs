@@ -562,6 +562,9 @@ assert.doesNotMatch(sessionSource, /if \(endedUser\) void dropAccountOutboxStore
   for (const card of ['<DrivingTools', '<CaptainCard', '<Chat key'])
     assert.match(screen.slice(screen.lastIndexOf(card), screen.lastIndexOf(card) + 700), /newMessages=\{newMessages\}/, `${card} shows the count`);
   assert.match(screen, /const readKey = `\$\{accountId\}:\$\{apiSessionRevision\(\)\}:\$\{id\}:\$\{chatAssignment\}`;[^\n]*\n.*unread\?\.chat === readKey \? unread\.count : 0/, "one order's or session's count never shows on another");
-  assert.match(screen, /<Check checked=\{!!messagesOnly\}/, 'Messages only uses the kit Check component');
+  assert.match(screen, /const landedIds = new Set\(landedList\.map\(u => u\.requestId\)\);/, 'delivered unsent entries are hidden on the same render as the server message');
+assert.match(screen, /const mineUnsent = unsent\.filter\(u => u\.orderId === orderId && !landedIds\.has\(u\.requestId\)\);/, 'chat never renders both confirmed and unsent copies');
+assert.match(screen, /const recent = \[\.\.\.new Map\(\(data \?\? \[\]\)\.map\(m => \[m\.id, m\]\)\)\.values\(\)\]\.slice\(-20\);/, 'chat deduplicates server messages by id across poll and retry');
+assert.match(screen, /<Check checked=\{!!messagesOnly\}/, 'Messages only uses the kit Check component');
 }
 console.log('PASS: unsent chat texts survive a restart, resend with their first id, and are never dropped silently');

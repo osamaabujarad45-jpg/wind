@@ -1603,7 +1603,9 @@ function Chat({ orderId, assignment, queueState, canWrite, live, open, hideClose
   const { store, unsent, keep, loaded } = queueState;
   const busy = sending || !loaded;
   // A text the server lists as mine, newer than what was on screen when it was queued, landed although its reply was lost.
-  const landed = data ? delivered(unsent, orderId, data, assignment).map(u => u.requestId).join() : '';
+  const landedList = data ? delivered(unsent, orderId, data, assignment) : [];
+  const landedIds = new Set(landedList.map(u => u.requestId));
+  const landed = landedList.map(u => u.requestId).join();
   useEffect(() => {
     if (!landed) return;
     const ids = landed.split(',');
@@ -1628,8 +1630,8 @@ function Chat({ orderId, assignment, queueState, canWrite, live, open, hideClose
     }
     setBusy(false);
   }
-  const mineUnsent = unsent.filter(u => u.orderId === orderId);
-  const recent = (data ?? []).slice(-20);
+  const mineUnsent = unsent.filter(u => u.orderId === orderId && !landedIds.has(u.requestId));
+  const recent = [...new Map((data ?? []).map(m => [m.id, m])).values()].slice(-20);
   // Keep Chat mounted when hidden behind the CaptainCard/DrivingTools button so draft, outbox and unread polling stay live.
   if (hideClosedRow && !open) return null;
   // a closed chat with nothing in it is a card that says "nothing here"; a closed one with history still shows

@@ -442,7 +442,7 @@ export function useApi<T>(path: string | null, pollMs?: number, options?: { refe
 // in the path (`?driver=`) so a reassignment starts clean instead of keeping the previous driver's fix.
 // ponytail: long-poll over fetch (auth header, no native module); SSE/WebSocket if one stream must carry more.
 export function useLiveFix<T extends { updatedAt: number }>(path: string | null, stateTag?: string) {
-  const [fix, setFix] = useState<{ path: string; value: T | null; driverChanged: boolean; matchEnded?: boolean; orderChangeSeq: number }>();
+  const [fix, setFix] = useState<{ path: string; value: T | null; driverChanged: boolean; matchEnded?: boolean; revoked?: boolean; orderChangeSeq: number }>();
   const stateTagRef = useRef(stateTag);
   const activePathRef = useRef<string | null>(null);
   const pendingRef = useRef<AbortController | null>(null);
@@ -505,7 +505,13 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
         if (!request.signal.aborted) {
           const code = errorCode(error);
           failures++;
-          if (terminal(code)) { stopped = true; return; } // a revoked session or link ends the stream
+          if (terminal(code)) {
+            stopped = true;
+            if (code === 'not_found' || code === 'forbidden') {
+              setFix({ path, value: null, driverChanged: false, matchEnded: true, revoked: true, orderChangeSeq });
+            }
+            return;
+          } // a revoked session or link ends the stream
           const retryAfterMs = error instanceof ApiError ? error.retryAfterMs : undefined;
           const expDelay = Math.min(5_000 * Math.pow(2, Math.min(failures - 1, 4)), code === 'network' ? MAX_OFFLINE_BACKOFF_MS : MAX_POLL_BACKOFF_MS);
           pause = retryAfterMs !== undefined ? Math.min(Math.max(expDelay, retryAfterMs), MAX_POLL_BACKOFF_MS) : expDelay;
@@ -551,7 +557,7 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
       subscription.remove();
     };
   }, [path]));
-  return fix?.path === path ? fix : { value: undefined, driverChanged: false, matchEnded: false, orderChangeSeq: 0 };
+  return fix?.path === path ? fix : { value: undefined, driverChanged: false, matchEnded: false, revoked: false, orderChangeSeq: 0 };
 }
 
 // A refusal that polling cannot fix: the session is gone, the link was revoked, the order was deleted.

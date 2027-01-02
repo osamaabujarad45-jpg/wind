@@ -48,3 +48,34 @@ test('safety incident escalation and operator takeover remain race-guarded and k
   assert.match(adminOrders, /IncidentResponsibilityMeta/);
   assert.match(adminOrders, /IncidentTakeoverPanel/);
 });
+
+test('live reconnect restores latest order, deduplicates chat, and closes revoked public tracking immediately', () => {
+  const api = readFileSync(new URL('../src/api.ts', import.meta.url), 'utf8');
+  const track = readFileSync(new URL('../src/app/track/[token].tsx', import.meta.url), 'utf8');
+
+  // 1. useLiveFix surfaces terminal revocation immediately instead of silently stopping until the next poll.
+  assert.match(api, /if \(code === 'not_found' \|\| code === 'forbidden'\) \{\s*setFix\(\{ path, value: null, driverChanged: false, matchEnded: true, revoked: true, orderChangeSeq \}\);/);
+  assert.match(api, /return fix\?\.path === path \? fix : \{ value: undefined, driverChanged: false, matchEnded: false, revoked: false, orderChangeSeq: 0 \};/);
+
+  // 2. Public tracking closes immediately on poll/live/ETA revocation, clears retained fix state, stops timers, and never reconnects.
+  assert.match(track, /const \[revokedToken, setRevokedToken\] = useState<string \| null>\(null\);/);
+  assert.match(track, /useApi<Tracking>\(valid && revokedToken !== normalizedToken \? `\/track\/\$\{normalizedToken\}` : null, 10_000\)/);
+  assert.match(track, /const streamRevoked = !!live\.revoked \|\| etaApi\.error === 'not_found';/);
+  assert.match(track, /if \(streamRevoked && revokedToken !== normalizedToken\) setRevokedToken\(normalizedToken\);/);
+  assert.match(track, /if \(revoked \|\| !valid\) \{\s*if \(kept !== undefined\) setKept\(undefined\);/);
+  assert.match(track, /if \(ended \|\| !valid\) return;/);
+  assert.match(track, /if \(!ended && \(live\.driverChanged \|\| live\.orderChangeSeq > 0\)\) void reload\(\);/);
+  assert.match(track, /if \(ended\) return <Screen><Header title=\{c\.trackTitle\} \/><Empty icon="link-outline" title=\{c\.trackEnded\} action=\{homeAction\} \/><\/Screen>;/);
+
+  // 3. Chat deduplicates server bubbles by id and hides already-delivered unsent items on the same render.
+  assert.match(screen, /const landedIds = new Set\(landedList\.map\(u => u\.requestId\)\);/);
+  assert.match(screen, /const mineUnsent = unsent\.filter\(u => u\.orderId === orderId && !landedIds\.has\(u\.requestId\)\);/);
+  assert.match(screen, /const recent = \[\.\.\.new Map\(\(data \?\? \[\]\)\.map\(m => \[m\.id, m\]\)\)\.values\(\)\]\.slice\(-20\);/);
+
+  // 4. Safety, support, and rating stay reachable across reconnect and completion.
+  assert.match(screen, /const showSafety = \(isCustomer \|\| mine\) && activeStatuses\.includes\(order\.status\);/);
+  assert.match(screen, /\{topSafetyButton\}\s*\{topHelpButton\}/);
+  assert.match(screen, /\{showSafety && <Safety key=\{\`safety-\$\{order\.id\}\`\}/);
+  assert.match(screen, /order\.status === 'completed' && isCustomer && <RateDriver/);
+  assert.match(screen, /order\.status === 'completed' && isDriver && mine && <RateCustomer/);
+});
