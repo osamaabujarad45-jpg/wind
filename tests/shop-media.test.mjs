@@ -395,12 +395,17 @@ try {
         writeFileSync(target, 'orphan');
         utimesSync(target, 1, 1);
       }
-      let shouldFail = true;
+      let shouldFail = true, goneUnlinked = 0;
+      const goneTarget = join(spare, `${goneHash}.jpg`);
       const fakeDb = {
         backend: 'sqlite',
         all: async () => [],
         one: async (_sql, hash) => {
           if (shouldFail && hash === failHash) throw new Error('simulated_storage_check_failure');
+          if (hash === goneHash && existsSync(goneTarget)) {
+            unlinkSync(goneTarget);
+            goneUnlinked++;
+          }
           return undefined;
         },
         transaction: async work => work('media-cleanup'),
@@ -409,13 +414,12 @@ try {
       assert.ok(existsSync(join(spare, `${failHash}.jpg`)), 'failing entry is preserved for retry');
       assert.ok(!existsSync(join(spare, `${okHash}.jpg`)), 'healthy orphan is cleaned despite sibling failure');
       assert.ok(!existsSync(join(spare, staleTmp)), 'stale temp file is cleaned despite sibling failure');
-      // Already-deleted blob + retry after failure clears must succeed idempotently.
+      // Blob vanishes after lstat and before unlinkUnowned unlinks it; retry must swallow ENOENT and clean remaining files.
       shouldFail = false;
-      const goneTarget = join(spare, `${goneHash}.jpg`);
       writeFileSync(goneTarget, 'gone');
       utimesSync(goneTarget, 1, 1);
-      unlinkSync(goneTarget);
       await collectOrphanMedia(fakeDb, now + 2 * 3_600_000);
+      assert.equal(goneUnlinked, 1, 'gone blob was enumerated, lstat-checked, and removed before unlinkUnowned');
       assert.ok(!existsSync(join(spare, `${failHash}.jpg`)), 'retry cleans previously failed orphan');
       assert.deepEqual(readdirSync(spare), []);
     } finally {
