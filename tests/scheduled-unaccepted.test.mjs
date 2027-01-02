@@ -221,22 +221,26 @@ try {
   try {
     let roundState = null;
     const orderRow = { id: 99, service: 'ride', status: 'searching', version: 1, assignment_epoch: 0, pickup_lat: null, pickup_lng: null };
+    const oneMatchers = [
+      ['to_regclass', () => ({ rounds: 'dispatch_rounds', offers: 'dispatch_offers', migrations: 'schema_migrations' })],
+      ['schema_migrations', () => ({ version: 13 })],
+      ['pg_advisory_xact_lock', () => ({})],
+      ['FROM orders WHERE id=?', () => orderRow],
+      ['SELECT order_id FROM dispatch_rounds', () => (roundState ? { order_id: orderRow.id } : undefined)],
+      ['COALESCE(MAX(round_number),0)', () => ({ n: roundState ? 1 : 0 })],
+      ["FROM dispatch_rounds WHERE order_id=? AND state='open'", () => (roundState?.state === 'open' ? roundState : undefined)],
+      ['FROM dispatch_rounds WHERE id=?::uuid', () => roundState ?? undefined],
+      ['FROM order_requirements WHERE order_id=?', () => undefined],
+      ['FROM settings', () => undefined],
+    ];
     const fakeDb = {
       backend: 'postgres',
       async memo(_key, fn) { return fn(); },
       async savepoint(fn) { return fn(); },
       async all() { return []; },
       async one(sql) {
-        if (sql.includes('to_regclass')) return { rounds: 'dispatch_rounds', offers: 'dispatch_offers', migrations: 'schema_migrations' };
-        if (sql.includes('schema_migrations')) return { version: 13 };
-        if (sql.includes('pg_advisory_xact_lock')) return {};
-        if (sql.includes('FROM orders WHERE id=?')) return orderRow;
-        if (sql.includes('SELECT order_id FROM dispatch_rounds')) return roundState ? { order_id: orderRow.id } : undefined;
-        if (sql.includes('COALESCE(MAX(round_number),0)')) return { n: roundState ? 1 : 0 };
-        if (sql.includes("FROM dispatch_rounds WHERE order_id=? AND state='open'")) return roundState?.state === 'open' ? roundState : undefined;
-        if (sql.includes('FROM dispatch_rounds WHERE id=?::uuid')) return roundState ?? undefined;
-        if (sql.includes('FROM order_requirements WHERE order_id=?')) return undefined;
-        if (sql.includes('FROM settings')) return undefined;
+        const hit = oneMatchers.find(([needle]) => sql.includes(needle));
+        if (hit) return hit[1]();
         throw new Error(`unexpected dispatch fake one(): ${sql}`);
       },
       async run(sql, ...args) {
@@ -287,6 +291,7 @@ try {
   const pausedJobs = (await call('/jobs', { token: driver15.token })).map(j => j.id);
   assert.ok(!pausedJobs.includes(staleA) && !pausedJobs.includes(schedA), 'paused town A excluded from GET /api/jobs');
   assert.ok(pausedJobs.includes(jobB), 'neighbouring town B stays visible in GET /api/jobs');
+  await call(`/orders/${staleA}`, { token: driver15.token, expect: 404 });
   assert.equal((await call(`/jobs/${staleA}/accept`, { token: driver15.token, body: {}, expect: 409 })).error, 'route_not_permitted', 'stale direct accept refused in paused town A');
   assert.equal((await call(`/orders/${staleA}/offers/${driver15.user.id}/accept`, { token: customer.token, body: { expectedPrice: 20, expectedRevision: staleOfferRev }, expect: 409 })).error, 'offer_expired', 'stale offer accept refused in paused town A');
   await alertReleasedJobs(t16);

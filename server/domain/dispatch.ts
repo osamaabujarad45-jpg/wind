@@ -363,6 +363,16 @@ export class Dispatch {
     await this.startRoundLocked(order!, Date.now());
     return { ok: true, orderId, dispatch: await this.summary(orderId) };
   }
+  private async isReusableOpenOffer(order: Row, offer: Row) {
+    if (!sameOrderSnapshot(order, offer) || offer.selected_vehicle_id !== offer.vehicle_id) return false;
+    if (!rideFits(offer.driver_vehicle, offer.vehicle_class, offer.approved_seats, order.option, offer.assessed_seats)) return false;
+    return this.offerVehicleCompatible(
+      { id: offer.vehicle_id, class: offer.vehicle_class, seats: offer.approved_seats },
+      Number(offer.driver_id),
+      order,
+      { seats: offer.assessed_seats },
+    );
+  }
   private async startRoundLocked(order: Row, now: number) {
     const open = await this.db.one("SELECT * FROM dispatch_rounds WHERE order_id=? AND state='open' ORDER BY round_number DESC LIMIT 1", order.id);
     if (open) {
@@ -371,14 +381,7 @@ export class Dispatch {
         JOIN users u ON u.id=o.driver_id JOIN vehicles v ON v.id=o.vehicle_id
         LEFT JOIN driver_eligibility d ON d.driver_id=o.driver_id LEFT JOIN order_requirements q ON q.order_id=o.order_id
         WHERE o.round_id=?::uuid AND o.state='open' LIMIT 1`, open.id);
-      if (offer && sameOrderSnapshot(order, offer) && offer.selected_vehicle_id === offer.vehicle_id
-        && rideFits(offer.driver_vehicle, offer.vehicle_class, offer.approved_seats, order.option, offer.assessed_seats)
-        && await this.offerVehicleCompatible(
-          { id: offer.vehicle_id, class: offer.vehicle_class, seats: offer.approved_seats },
-          Number(offer.driver_id),
-          order,
-          { seats: offer.assessed_seats },
-        )) return { round: open, offer };
+      if (offer && await this.isReusableOpenOffer(order, offer)) return { round: open, offer };
       if (!offer) await this.issueNext(open.id, now);
       else if (!await this.retireOffer(offer.id, now)) return { round: open, offer };
       return { round: await this.db.one('SELECT * FROM dispatch_rounds WHERE id=?::uuid', open.id),

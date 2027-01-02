@@ -242,11 +242,8 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     if (currentActor === null) return;
     const mine = order.driverId === currentActor && activeStatuses.includes(order.status);
     if (mine) presenceStartGuard.invalidate();
-    setResult(previous => {
-      const next = applyOrderUpdate(previous, currentActor, currentRevision, order);
-      if (next !== previous) generation.current++; // acknowledged mutations win over an earlier poll
-      return next;
-    });
+    generation.current++; // any acknowledged order mutation invalidates earlier in-flight polls
+    setResult(previous => applyOrderUpdate(previous, currentActor, currentRevision, order));
   }, [presenceStartGuard]);
   const own = result?.actor === actor && result.revision === lifecycle.revision ? result : undefined;
   const orders = own?.orders ?? EMPTY_ORDERS;

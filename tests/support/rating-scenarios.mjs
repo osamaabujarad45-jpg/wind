@@ -184,6 +184,12 @@ async function verifyCrossTargetAndPrivacy(call, { admin, customer, owner, sami,
   const driverParcelView = await call(`/orders/${parcelId}`, { token: sami.token });
   assert.equal(driverParcelView.rating, null);
   assert.equal(driverParcelView.priceRating, null);
+  assert.equal(driverParcelView.driverRating, undefined, 'captain order detail masks per-service driverRating so single shopper ratings cannot be inferred');
+  const driverShopView = await call(`/orders/${shopId}`, { token: sami.token });
+  assert.equal(driverShopView.rating, null);
+  assert.equal(driverShopView.driverRating, undefined, 'captain shop order detail never exposes driverRating');
+  const driverJourney = await call('/orders?journeyProtocol=1', { token: sami.token });
+  assert.ok(driverJourney.orders.every(o => o.driverRating === undefined), 'captain journey list omits driverRating');
 }
 
 export async function verifyPerServiceRatings({ call, advance, admin, customer, sami, rami, rideId, expectedRideTrips }) {

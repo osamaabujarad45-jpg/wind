@@ -679,10 +679,13 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     const key=e.str(body.key,64),state=e.choice(body.state,['approved','suspended']),ss=e.list(body.services,services),vc=e.list(body.vehicleClasses,classes),permits=e.list(body.requiredPermits);
     if (!ss.length || !vc.length) fail(400,'invalid_input');
     const {from,until}=e.validity(body),geometry=await e.geometry(body.geometry),reason=e.reason(body),ref=e.ref(body);
-    const version=(await db.one('SELECT COALESCE(MAX(version),0)+1 n FROM service_areas WHERE area_key=?',key))!.n;
+    const prior=await db.one('SELECT version,state FROM service_areas WHERE area_key=? ORDER BY version DESC LIMIT 1',key);
+    const version=(prior ? Number(prior.version) : 0)+1;
     const r=await db.one(`INSERT INTO service_areas(area_key,version,state,services,vehicle_classes,required_permits,valid_from,valid_until,geometry,reviewer_id,evidence_ref,reason,created_at)
       VALUES(?,?,?,?::jsonb,?::jsonb,?::jsonb,?,?,ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(?),4326)),?,?,?,?) RETURNING id,version`,key,version,state,JSON.stringify(ss),JSON.stringify(vc),JSON.stringify(permits),from,until,geometry,user.id,ref,reason,Date.now());
-    if (state !== 'suspended') await db.run('UPDATE eligibility_policy SET revision=revision+1,activated=0 WHERE id=1');
+    const reopeningArea=state==='approved' && prior?.state==='suspended';
+    if (reopeningArea) await db.run('UPDATE eligibility_policy SET revision=revision+1 WHERE id=1');
+    else if (state !== 'suspended') await db.run('UPDATE eligibility_policy SET revision=revision+1,activated=0 WHERE id=1');
     if (isServiceCity(key)) await setTownPaused(db, key, state === 'suspended', user.id, reason);
     await e.audit(user.id,'area_version_created',r!.id,reason,ref); return r;
   }));

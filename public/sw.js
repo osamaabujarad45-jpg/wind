@@ -67,6 +67,11 @@ const resolvePushTag = (kind, known, orderId) => {
   if (orderId) return `order-${orderId}`;
   return known ? kind : 'account_update';
 };
+const notificationData = (data, kind, known) => {
+  const recipient = positiveOrderId(data.recipient);
+  const resolvedKind = known ? kind : 'account_update';
+  return recipient ? { url: safePushUrl(data.url), kind: resolvedKind, recipient } : { url: safePushUrl(data.url), kind: resolvedKind };
+};
 function pushNotificationPayload(raw) {
   const data = raw && typeof raw === 'object' ? raw : {};
   const lang = data.lang === 'en' ? 'en' : 'ar';
@@ -82,7 +87,7 @@ function pushNotificationPayload(raw) {
       lang, dir: lang === 'en' ? 'ltr' : 'rtl',
       icon: '/icons/icon-192.png?v=mark6', badge: '/icons/icon-192.png?v=mark6',
       tag: resolvePushTag(kind, known, orderId), renotify: true,
-      data: { url: safePushUrl(data.url) },
+      data: notificationData(data, kind, known),
     },
   };
 }
@@ -184,13 +189,42 @@ self.addEventListener('push', event => {
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
+const activeRecipients = new Map();
+const asObject = value => (value && typeof value === 'object' ? value : null);
+const knownClientUser = open => (open.id && activeRecipients.has(open.id) ? activeRecipients.get(open.id) : null);
+function recordSessionMessage(event) {
+  const data = asObject(event.data);
+  if (!data || data.type !== 'wind:session') return;
+  const sourceId = event.source ? event.source.id : '';
+  if (sourceId) activeRecipients.set(sourceId, positiveOrderId(data.userId));
+}
+function focusAndDeliver(open, payload) {
+  if (typeof open.postMessage === 'function') {
+    return open.focus().then(client => { (client || open).postMessage({ type: 'wind:push-click', ...payload }); }).catch(() => undefined);
+  }
+  const rootUrl = new URL('/', self.location.origin).href;
+  return open.focus().then(client => (client || open).navigate(rootUrl)).catch(() => undefined);
+}
+function routeBoundClient(open, payload) {
+  const knownUser = knownClientUser(open);
+  if (knownUser !== null && knownUser !== payload.recipient) return open.focus().catch(() => undefined);
+  return focusAndDeliver(open, payload);
+}
+function routeClickedNotification(list, payload) {
+  const open = list.find(c => new URL(c.url).origin === self.location.origin);
+  if (!open) return self.clients.openWindow(payload.url);
+  if (payload.recipient) return routeBoundClient(open, payload);
+  return open.focus().then(client => (client || open).navigate(payload.url)).catch(() => self.clients.openWindow(payload.url));
+}
+self.addEventListener('message', recordSessionMessage);
+
 self.addEventListener('notificationclick', event => {
   event.notification.close();
-  const url = safePushUrl(event.notification.data?.url);
-  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
-    const open = list.find(c => new URL(c.url).origin === self.location.origin);
-    return open
-      ? open.focus().then(client => (client || open).navigate(url)).catch(() => self.clients.openWindow(url))
-      : self.clients.openWindow(url);
-  }));
+  const data = asObject(event.notification.data) || {};
+  const payload = {
+    url: safePushUrl(data.url),
+    recipient: positiveOrderId(data.recipient),
+    kind: typeof data.kind === 'string' ? data.kind : undefined,
+  };
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => routeClickedNotification(list, payload)));
 });

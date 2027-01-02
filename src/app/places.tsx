@@ -28,6 +28,10 @@ function canSubmitDraft(editing: SavedPlace | undefined, addLabel: SavedPlace['l
   return Boolean(editing || draft.point);
 }
 
+function needsPinHint(editing: SavedPlace | null | undefined, draft: { point?: Point | null } | null) {
+  return !editing && !draft?.point;
+}
+
 export default function SavedPlaces() {
   const { me } = useSession();
   const { c, err, language } = useCopy();
@@ -164,8 +168,9 @@ export default function SavedPlaces() {
           onPress={() => setPinFor({ start: draft.point ?? (editing ? city(editing.city) : defaultAddStart(me?.user.id, data.saved)) })} />
         <Button title={c.save} icon="checkmark-outline" loading={busy === 'save'}
           disabled={!canSubmitDraft(editing, addLabel, draft, busy)}
-          hint={!editing && !draft.point ? c.placeSuggestLocation : undefined}
+          hint={needsPinHint(editing, draft) ? c.placeSuggestLocation : undefined}
           onPress={requestSave} />
+        {needsPinHint(editing, draft) && <Txt variant="caption">{c.placeSuggestLocation}</Txt>}
         <Button title={c.cancel} variant="ghost" disabled={!!busy} onPress={close} />
         {editing && <Button title={c.forgetPlace} variant="danger" disabled={!!busy}
           onPress={() => confirm(c.forgetPlaceConfirm, () => { void remove(editing); }, c.forgetPlace, c.no)} />}

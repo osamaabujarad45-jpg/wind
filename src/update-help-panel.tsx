@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Platform, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { api, API_URL, privacyUrl, SUPPORT_URL, UPDATE_URL } from './api';
+import { api, API_URL, ApiError, privacyUrl, SUPPORT_URL, UPDATE_URL } from './api';
 import { apiSessionRevision, recheckClientUpdate } from './api-client';
 import { Button, Card, Empty, ErrorText, fill, IconButton, ListGroup, ListRow, Loading, Row, Txt, useCopy } from './ui';
 import { useFormat } from './parts';
@@ -44,6 +44,10 @@ function useSupportFallbackUrl() {
   return SUPPORT_URL ?? servedSupport;
 }
 
+function isUnauthenticatedThreadError(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 401 || error.status === 403);
+}
+
 function useReadOnlySupportThread(enabled: boolean) {
   const { err } = useCopy();
   const [thread, setThread] = useState<UpdateSupportThread | null>(null);
@@ -55,7 +59,15 @@ function useReadOnlySupportThread(enabled: boolean) {
     const isCurrent = () => active && rev === apiSessionRevision();
     void api<UpdateSupportThread>('/support/thread')
       .then(data => { if (isCurrent()) { setThread(data); setThreadError(''); } })
-      .catch(e => { if (isCurrent()) setThreadError(err(e)); });
+      .catch(e => {
+        if (!isCurrent()) return;
+        if (isUnauthenticatedThreadError(e)) {
+          setThread({ thread: null, messages: [], more: false });
+          setThreadError('');
+        } else {
+          setThreadError(err(e));
+        }
+      });
     return () => { active = false; };
   }, [enabled, err]);
   return { thread, threadError };

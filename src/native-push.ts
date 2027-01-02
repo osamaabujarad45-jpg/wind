@@ -146,6 +146,43 @@ if (Platform.OS !== 'web') {
     account = null;
     clearAllLastResponse();
   };
+} else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  let webReady = false;
+  let webAccount: NavigationAccount = null;
+  const toLocalPushPath = (rawUrl: unknown): string | null => {
+    if (typeof rawUrl !== 'string') return null;
+    if (!/^https?:\/\//.test(rawUrl)) return rawUrl;
+    try {
+      const parsed = new URL(rawUrl);
+      if (typeof window !== 'undefined' && parsed.origin !== window.location.origin) return null;
+      return `${parsed.pathname}${parsed.search}`;
+    } catch { return null; }
+  };
+  const postSession = () => {
+    const userId = webReady && webAccount?.user.status === 'active' ? webAccount.user.id : null;
+    try { navigator.serviceWorker.controller?.postMessage({ type: 'wind:session', userId }); } catch { /* sw optional */ }
+  };
+  const parseWebPushEvent = (event: MessageEvent): PushTap | null => {
+    const data = event.data && typeof event.data === 'object' ? (event.data as Record<string, unknown>) : null;
+    if (!data || data.type !== 'wind:push-click') return null;
+    const localPath = toLocalPushPath(data.url);
+    if (!localPath) return null;
+    return parsePushTap({ notification: { request: { identifier: `web:${Date.now()}`, content: { data: { url: localPath, recipient: data.recipient, kind: data.kind } } } } });
+  };
+  const handleWebPushMessage = (event: MessageEvent) => {
+    if (!webReady || !webAccount) return;
+    const tap = parseWebPushEvent(event);
+    if (!tap || !canAccountOpenTap(tap, webAccount)) return;
+    const target = resolvePushRoute(tap.url, webAccount) ?? profileFallbackRoute(tap.url, webAccount);
+    if (target) router.replace(target as never);
+  };
+  navigator.serviceWorker.addEventListener('message', handleWebPushMessage);
+  navigator.serviceWorker.addEventListener('controllerchange', postSession);
+  syncNavigation = (sessionReady, me) => {
+    webReady = sessionReady;
+    webAccount = me;
+    postSession();
+  };
 }
 
 // Native push registration (Expo Push). Best-effort by design: any failure —

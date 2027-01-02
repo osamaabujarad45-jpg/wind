@@ -34,8 +34,12 @@ try {
   // Suspended area denies new acceptance immediately without deactivating neighbouring towns.
   const blocked=await f.book();await f.assess(blocked,{items:[{count:1,gramsEach:1,lengthMm:1,widthMm:1,heightMm:1}]});
   assert.equal((await call(`/jobs/${blocked.id}/accept`,{token:d1.token,body:{},expect:409})).error,'route_not_permitted');
+  // Reopening a suspended area keeps the active eligibility policy intact for neighbouring towns.
+  const reopened=await post('/areas',{...f.common,key:'synthetic_from',state:'approved',geometry:polygon(35.19,31.89,35.21,31.91)});
+  assert.equal(reopened.version,3);
+  assert.equal((await db.one('SELECT activated FROM eligibility_policy')).activated,1,'reopening a suspended area keeps global policy active');
   assert.ok(matrix.from.id);
-  assert.equal((await db.one("SELECT count(*) n FROM eligibility_audit WHERE action='area_version_created'")).n,3);
+  assert.equal((await db.one("SELECT count(*) n FROM eligibility_audit WHERE action='area_version_created'")).n,4);
   console.log('WP05 coverage: empty legal seeds, guards, invalid polygons, exact boundary, directed route, full corridor, permit and revision gates passed');
 } finally {await f.close();}
 

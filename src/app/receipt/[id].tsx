@@ -160,6 +160,12 @@ function buildRoleSummaryLines({ order, role, commission, c, money }: {
   return [];
 }
 
+function orderAgainVariant(state: { canRate: boolean; order: Order }): 'outline' | 'primary' {
+  if (!state.canRate) return 'primary';
+  if (!state.order.rating) return 'outline';
+  return state.order.shop && !state.order.shop.merchantRating ? 'outline' : 'primary';
+}
+
 export default function Receipt() {
   const { palette } = useTheme();
   const styles = useStyles();
@@ -221,6 +227,8 @@ export default function Receipt() {
     if (next.again) router.push(next.again.href);
   };
 
+  const againVariant = orderAgainVariant({ canRate, order });
+
   return <Screen>
     <Header title={c.receipt} back />
     <Appear>
@@ -259,7 +267,7 @@ export default function Receipt() {
       </>}
     </Appear>
     {/* Web falls back from navigator.share to clipboard copy or window.print inside share(). */}
-    {next.again && <Button title={next.again.kind === 'shop' ? c.shopOrderAgain : c.orderAgain} icon="refresh-outline" loading={busy} disabled={busy} onPress={handleAgain} />}
+    {next.again && <Button title={next.again.kind === 'shop' ? c.shopOrderAgain : c.orderAgain} icon="refresh-outline" variant={againVariant} loading={busy} disabled={busy} onPress={handleAgain} />}
     <ErrorText>{actionError}</ErrorText>
     <View accessibilityLiveRegion="polite"><Button title={copied ? c.postcodeCopied : c.shareReceipt} icon={copied ? 'checkmark' : 'share-outline'} variant="soft" onPress={share} /></View>
     {next.lostItem && <Button title={c.lostItem} icon="search-outline" variant="ghost" onPress={() => router.push(next.lostItem!)} />}

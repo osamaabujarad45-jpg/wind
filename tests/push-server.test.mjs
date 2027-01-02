@@ -471,4 +471,25 @@ async function verifyWebPushWorkerPrivacyAndRouting(swSource) {
   await warm.dispatch('notificationclick', { notification: { close() {}, data: { url: '/admin/shop/attention' } } });
   assert.deepEqual(navigated, [`${origin}/admin/orders`]);
   assert.deepEqual(warm.opened, []);
+
+  // Cross-account click protection (#52): when a window belongs to another signed-in user, focus without navigating
+  // to the former account's route; when matching (or SW restarted), postMessage for in-app account verification.
+  const posted = [];
+  const crossNav = [];
+  let focused = 0;
+  const boundWin = {
+    id: 'win-1',
+    url: `${origin}/`,
+    focus: async () => { focused++; return undefined; },
+    navigate: async url => { crossNav.push(url); },
+    postMessage: msg => { posted.push(msg); },
+  };
+  const bound = createSwHarness(swSource, [boundWin]);
+  await bound.dispatch('message', { source: { id: 'win-1' }, data: { type: 'wind:session', userId: 202 } });
+  await bound.dispatch('notificationclick', { notification: { close() {}, data: { url: '/order/42', recipient: 101, kind: 'assigned' } } });
+  assert.equal(focused, 1, 'cross-account click still focuses the app window');
+  assert.deepEqual(crossNav, [], 'cross-account click never navigates the replacement user to the former account URL');
+  assert.deepEqual(posted, [], 'cross-account click does not forward another account route');
+  await bound.dispatch('notificationclick', { notification: { close() {}, data: { url: '/order/42', recipient: 202, kind: 'assigned' } } });
+  assert.deepEqual(posted, [{ type: 'wind:push-click', url: `${origin}/order/42`, recipient: 202, kind: 'assigned' }]);
 }

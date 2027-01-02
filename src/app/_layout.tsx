@@ -8,7 +8,7 @@ import Animated, { useReducedMotion } from '../motion';
 import { Intro } from '../intro';
 import { DriverWorkProvider } from '../driver-work';
 import { SessionProvider, useSession } from '../session';
-import { clientUpdateRequired, subscribeClientUpdate } from '../api-client';
+import { apiSessionCredential, clientUpdateRequired, subscribeClientUpdate } from '../api-client';
 import { syncNativePushNavigation } from '../native-push';
 import { Button, Card, Empty, fill, Txt, useCopy } from '../ui';
 import { useFormat } from '../parts';
@@ -206,7 +206,7 @@ function Routes() {
   // The server refused this build (426): nothing else works, but help and read-only re-check remain reachable.
   if (mustUpdate) return <UpdateRequiredScreen activeOrderId={summary?.orders[0]?.id}
     orders={summary?.orders.length ? <OfflineOrders summary={summary} /> : null}
-    canReadThread={!!me && me.user.status !== 'blocked' && !signingOut}
+    canReadThread={!signingOut && (me ? me.user.status !== 'blocked' : Boolean(apiSessionCredential()))}
     onRecovered={() => { void refresh(); }} />;
   if (!ready) return null;
   if (recoveryGate) return renderRecoveryGate(palette.paper, recoveryGate, c, refresh);

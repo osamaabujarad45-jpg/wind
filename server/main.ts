@@ -777,7 +777,7 @@ async function toOrders(rows: Row[], viewer: User, journey = false): Promise<Ord
         const order = await toOrder(row, viewer, undefined, load);
         if (!journey) return order;
         const { reader, ride } = await load();
-        if (order.driverId && (viewer.role === 'admin' || row.customer_id === viewer.id || row.driver_id === viewer.id))
+        if (order.driverId && (viewer.role === 'admin' || row.customer_id === viewer.id))
           order.driverRating = ratings?.get(serviceStatKey(order.driverId, order.service))?.rating ?? null;
         return journeyOrder(reader, ride ?? rideLifecycle, order, viewer);
       })));
@@ -937,6 +937,7 @@ async function getOrder(id: number, viewer: User, liveProtocol = false, recovery
   const canSee = viewer.role === 'admin' || personal || captain ||
     (viewer.role === 'driver' && viewer.status === 'active' && r.status === 'searching' && enabledServices.includes(r.service) && servesFor(viewer.vehicle).includes(r.service)
       && (r.scheduled_for == null || r.scheduled_for <= Date.now() + RELEASE_BEFORE) && !await profileAssignmentRefusal({ id: r.id, service: r.service }, viewer.id)
+      && !await orderTownPaused(persistence, r)
       && (allowLapsedSearching || !await eligibility.documentExpired(viewer.id))) ||
     (await shop.merchantSees(r, viewer));
   if (!canSee || released) fail(404, 'not_found');
@@ -945,7 +946,7 @@ async function getOrder(id: number, viewer: User, liveProtocol = false, recovery
   // Bind the revision to these instructions, even if the row changes during serialization.
   if (recoveryProtocol) order.recovery = recoveryMetadata(r);
   // The rating Uber shows beside the car, computed for one order only: on a list this would be a stats query per row.
-  if (order.driverId && (viewer.role === 'admin' || personal || captain))
+  if (order.driverId && (viewer.role === 'admin' || personal))
     order.driverRating = (await driverStats(order.driverId, order.service)).rating;
   // The make and colour the captain gave (sign-up tells them riders see it), beside the plate and to the same people.
   if (order.driverPlate && (viewer.role === 'admin' || personal)) order.driverCar = await carWords(persistence, Number(order.driverId), order.driverPlate);
@@ -2653,15 +2654,15 @@ async function pushKeys() {
 // Administrators get no push in production: Wind Control lives on the owner's PC, and the public app never holds an admin session.
 // One ordinary account's phone rings instead (domain/alert-account.ts). It learns that something needs review, never what or whose.
 export { alertAccountId };
-const queuePush = async (userIds: (number | null)[], kind: PushKind, order: number, path?: string, changeId?: number) => {
+const queuePush = async (userIds: (number | null)[], kind: PushKind, order: number, path?: string, changeId?: number): Promise<number> => {
   if (Number.isSafeInteger(order) && order > 0) wakeOrderLive(order);
   if (path !== '/' && !path?.startsWith('/merchant') && (kind === 'attention' || kind === 'safety')) {
     const { id: alertUser } = await alertTarget(persistence);
     if (alertUser !== null) await queuePush([alertUser], kind, 0, '/');
   }
   const ids = userIds.filter((id): id is number => id != null);
-  if (!ids.length) return;
-  if (persistence.backend === 'postgres') { await enqueuePush(persistence, ids, kind, order, path); return; }
+  if (!ids.length) return 0;
+  if (persistence.backend === 'postgres') return enqueuePush(persistence, ids, kind, order, path);
   // A notice queued after its change commits is lost if the process stops in between, and the retry finds the change already made.
   // Production still sends it; everywhere else this fails, so a new caller is caught by the tests.
   if (!persistence.inTransaction && !production) throw new Error(`queuePush(${kind}) outside its change's transaction`);
@@ -2671,6 +2672,7 @@ const queuePush = async (userIds: (number | null)[], kind: PushKind, order: numb
     : undefined;
   const queued = await sqliteOutbox.enqueue(ids, kind, order, path, { changeId, shopStep });
   if (queued > 0) persistence.defer(() => sqliteOutbox.nudge());
+  return queued;
 };
 
 // shopStep: where the shop had got to with the order when the notice was made.
@@ -3041,7 +3043,7 @@ async function deliverOutboxWeb(row: SqliteOutboxRow, ttl: number, urgent: boole
       }
       if (!target) return null;
       const { urgent: targetUrgent, ...payload } = target;
-      const message = JSON.stringify({ ...payload, kind: webPushKind(payload.kind), lang: s.lang });
+      const message = JSON.stringify({ ...payload, kind: webPushKind(payload.kind), lang: s.lang, ...(sessionHash ? { recipient: Number(s.user_id) } : {}) });
       const response = fetch(s.endpoint as string, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
         body: encrypt(Buffer.from(message), Buffer.from(s.p256dh as string, 'base64url'), Buffer.from(s.auth as string, 'base64url')),
         headers: { TTL: String(ttl), Urgency: targetUrgent ? 'high' : 'normal', 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', Authorization: vapid(s.endpoint as string, publicRaw, privateKey, PUSH_SUBJECT()) } }).catch(() => null);
@@ -3086,7 +3088,18 @@ async function profileAssignmentRefusal(order: Pick<RefusalOrder, 'id' | 'servic
   return await captainOnline(persistence, driverId) ? null : 'captain_offline';
 }
 
-async function newJobPush(service: Service, orderId: number, customerId: number, exceptDriver = 0, emptyOk = false) {
+async function filterEligiblePushDrivers(drivers: Row[], orderId: number, service: Service) {
+  if (!drivers.length) return drivers;
+  const lapsed = await eligibility.expiredDriverIds(drivers.map(driver => Number(driver.id)));
+  const active = drivers.filter(driver => !lapsed.has(Number(driver.id)));
+  if (!accountModes) return active;
+  const refusals = await Promise.all(active.map(driver => profileAssignmentRefusal({ id: orderId, service }, driver.id)));
+  return active.filter((_, index) => !refusals[index]);
+}
+
+async function newJobPush(service: Service, orderId: number, customerId: number, opts: { exceptDriver?: number; emptyOk?: boolean } = {}) {
+  const exceptDriver = opts.exceptDriver ?? 0;
+  const emptyOk = Boolean(opts.emptyOk);
   if (service === 'shop' && await shop.jobPaused(orderId)) return false;
   // Booking is never refused for this, but one account cannot keep 100 drivers' phones ringing: 5 job alerts per 10 minutes.
   const job = await one('SELECT shared, option, pickup_city, dropoff_city FROM orders WHERE id = ?', orderId);
@@ -3115,32 +3128,26 @@ async function newJobPush(service: Service, orderId: number, customerId: number,
       loads.set(Number(o.driver_id), [...(loads.get(Number(o.driver_id)) ?? []), { service: o.service as Service, shared: !!Number(o.shared ?? 0), option: o.option == null ? null : String(o.option) }]);
     drivers = candidates.filter(d => canTake(loads.get(Number(d.id)) ?? [], service, next, (d.vehicle ?? null) as Vehicle | null)).slice(0, 100);
   }
-  if (drivers.length) {
-    const lapsed = await eligibility.expiredDriverIds(drivers.map(driver => Number(driver.id))); // one check for everyone, not one each
-    drivers = drivers.filter(driver => !lapsed.has(Number(driver.id)));
-    if (accountModes) { // the SQLite pilot runtime only
-      const refusals = await Promise.all(drivers.map(driver => profileAssignmentRefusal({ id: orderId, service }, driver.id)));
-      drivers = drivers.filter((_, index) => !refusals[index]);
-    }
-  }
+  drivers = await filterEligiblePushDrivers(drivers, orderId, service);
   if (!drivers.length) return emptyOk;
   try { (await limit(identityKey('job-push', customerId), 5, 10 * 60_000)); } catch { return false; }
-  await queuePush(drivers.map(d => d.id as number), 'job', orderId);
-  return true;
+  const queued = await queuePush(drivers.map(d => d.id as number), 'job', orderId);
+  return emptyOk || queued > 0;
 }
+const canDispatchRide = async (service: Service) => service === 'ride' && dispatch.enabled() && await dispatch.available();
 /** WP10: a ride starts a deterministic dispatch round when enabled; otherwise the legacy broadcast is unchanged. */
 async function dispatchOrBroadcast(service: Service, orderId: number, customerId: number, exceptDriver = 0) {
-  if (service === 'ride' && dispatch.enabled() && await dispatch.available()) return Boolean(await dispatch.startRound(orderId));
-  return newJobPush(service, orderId, customerId, exceptDriver);
+  if (await canDispatchRide(service)) return Boolean(await dispatch.startRound(orderId));
+  return newJobPush(service, orderId, customerId, { exceptDriver });
 }
 /** An order back in the pool after a driver left it, by release or block. That driver is excluded; a ride needs a new round, since the old one closed as matched. */
 async function reofferReleased(service: Service, orderId: number, customerId: number, driverId: number) {
-  if (service === 'ride' && dispatch.enabled() && await dispatch.available()) {
+  if (await canDispatchRide(service)) {
     await dispatch.recordRelease(orderId, driverId);
     await dispatch.startRound(orderId);
     return;
   }
-  await newJobPush(service, orderId, customerId, driverId);
+  await newJobPush(service, orderId, customerId, { exceptDriver: driverId });
 }
 /** Scheduled orders reach drivers when they are released (30 minutes before pickup), once. */
 /** SHIP-19: the daily office reminders, with each push and its OFFICE_REMINDED record in one transaction. */
@@ -3196,7 +3203,7 @@ async function releaseJobAlerts(now: number) {
   await flushPush();
 }
 const openSearch = { db: persistence, fail, need, tx: writeTransaction, getOrder, dispatching: () => dispatch.enabled(), openOffers: offersFor,
-  ring: (order: Row) => newJobPush(order.service as Service, Number(order.id), Number(order.customer_id), 0, true),
+  ring: (order: Row) => newJobPush(order.service as Service, Number(order.id), Number(order.customer_id), { emptyOk: true }),
   notify: (customerId: number, orderId: number) => queuePush([customerId], 'unaccepted', orderId) };
 registerOpenSearchRoutes(route, openSearch);
 export async function sweepOpenSearches(now = Date.now()) {
@@ -4222,8 +4229,8 @@ route('POST', '/api/admin/disputes/:id/resolve', async ({ user, params, body }) 
       await persistence.exec('COMMIT');
       return { ok: true };
     }
-    // A blocked or deleted customer could never redeem it; check inside the lock so a concurrent block rolls back cleanly.
-    if (credit && (await one('SELECT status FROM users WHERE id = ?', dispute.customer_id))?.status !== 'active') fail(409, 'customer_inactive');
+    // A blocked or deleted customer could never redeem it; lock the customer row so a concurrent block serializes cleanly.
+    if (credit && (await one(`SELECT status FROM users WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, dispute.customer_id))?.status !== 'active') fail(409, 'customer_inactive');
     if (credit) (await run('UPDATE order_disputes SET credit_promo_id = ? WHERE id = ?', (await ownedCode('C', dispute.customer_id, credit, user.id, Date.now())), dispute.id));
     (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'DISPUTE_RESOLVED', ?, ?)`,
       user.id, dispute.order_id, JSON.stringify({ resolution, credit }), Date.now()));
@@ -5740,11 +5747,11 @@ async function cashExposureCents(driverId: number) {
 async function offerCashData(ids: number[], orderIds: number[], shopReady: boolean, rateAt: number) {
   const includeHolds = shopReady && orderIds.length > 0;
   const rows = await all(`WITH chosen AS (SELECT id FROM users WHERE id IN (${placeholders(ids)}))
-    SELECT u.id driver_id, NULL AS service, NULL AS order_id, NULL AS rating, NULL AS price_rating, NULL AS trips,
+    SELECT u.id driver_id, NULL AS service, CAST(NULL AS BIGINT) AS order_id, NULL AS rating, NULL AS price_rating, NULL AS trips,
       ${owedColumns(shopReady)}, ${inHandCashColumns(shopReady)},
       EXISTS(SELECT 1 FROM subscriptions s WHERE s.user_id = u.id AND s.status = 'active' AND s.ends_at > ? AND s.plan = 'pro' ${accountModes ? '' : "AND u.role = 'driver'"}) AS pro,
       0 AS next_hold FROM users u JOIN chosen c ON c.id = u.id
-    UNION ALL SELECT driver_id, service, NULL, AVG(rating), AVG(price_rating),
+    UNION ALL SELECT driver_id, service, CAST(NULL AS BIGINT), AVG(rating), AVG(price_rating),
       COUNT(*) FILTER (WHERE status IN (${finishedSql})),
       NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
       FROM orders WHERE driver_id IN (SELECT id FROM chosen) GROUP BY driver_id, service

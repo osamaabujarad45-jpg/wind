@@ -44,6 +44,57 @@ async function main() {
   }
 }
 
+async function verifyForcedUpgradeGate({ version, client, customer, parcelPrice, requests, prepare, restart, rows, unchanged, send, ok, getOrigin }) {
+  const apiClient = await import(`../src/api-client.ts?floor-${version}`);
+  const highFloor = Math.max(Number(client), apiClient.CLIENT_BUILD) + 1;
+  const beforeGate = rows();
+  const realFetch = globalThis.fetch;
+  const seen = [];
+  const proxyFetch = (url, init) => {
+    const target = new URL(String(url));
+    seen.push([init?.method ?? 'GET', `${target.pathname}${target.search}`]);
+    return realFetch(`${getOrigin()}${target.pathname}${target.search}`, init);
+  };
+  try {
+    await restart({ minBuild: highFloor });
+    apiClient.configureApi(customer.token, () => {});
+    globalThis.fetch = proxyFetch;
+    await assert.rejects(apiClient.request(`${getOrigin()}/api/orders`), e => e.status === 426 && e.message === 'client_update_required');
+    assert.equal(apiClient.clientUpdateRequired(), true);
+    const blockedBooking = prepare(requests.parcel.book, { requestId: randomUUID(), deadline: Date.now() + 10 * 60_000, phone: customer.phone, price: parcelPrice }).body;
+    await assert.rejects(apiClient.request(`${getOrigin()}/api/orders`, blockedBooking, 'POST'), e => e.status === 426 && e.message === 'client_update_required');
+    assert.equal(apiClient.clientUpdateRequired(), true);
+    globalThis.fetch = realFetch;
+    assert.deepEqual(await ok(customer, { method: 'GET', path: '/health' }), { ok: true });
+    assert.equal((await send(customer, { method: 'GET', path: '/auth/options' }, { newerReply: false })).status, 200);
+    assert.equal((await send(customer, { method: 'GET', path: '/support/thread' }, { newerReply: false })).status, 200);
+    assert.equal((await send(null, { method: 'GET', path: '/support/thread' }, { newerReply: false })).status, 401);
+    const blockedSupport = await send(customer, { method: 'POST', path: '/support/messages', body: { body: 'blocked', requestId: randomUUID() } });
+    assert.deepEqual([blockedSupport.status, blockedSupport.value.error], [426, 'client_update_required']);
+    const blockedJob = await send(customer, { method: 'POST', path: '/orders', body: blockedBooking });
+    assert.deepEqual([blockedJob.status, blockedJob.value.error], [426, 'client_update_required']);
+    seen.length = 0;
+    globalThis.fetch = proxyFetch;
+    await assert.rejects(apiClient.recheckClientUpdate(), e => e.status === 426 && e.message === 'client_update_required');
+    assert.deepEqual(seen, [['GET', '/api/health?clientCheck=1']]);
+    assert.equal(apiClient.clientUpdateRequired(), true);
+    globalThis.fetch = realFetch;
+    unchanged(beforeGate, rows(), 'forced-upgrade gate wrote nothing');
+
+    await restart({ minBuild: client });
+    seen.length = 0;
+    globalThis.fetch = proxyFetch;
+    assert.equal(await apiClient.recheckClientUpdate(), true);
+    assert.deepEqual([seen, apiClient.clientUpdateRequired()], [[['GET', '/api/health?clientCheck=1']], false], 'recheck unlocks without re-POSTing');
+    globalThis.fetch = realFetch;
+    unchanged(beforeGate, rows(), 'recheckClientUpdate wrote nothing');
+    await ok(customer, { method: 'GET', path: '/orders' });
+  } finally {
+    globalThis.fetch = realFetch;
+    apiClient.configureApi(null, () => {});
+  }
+}
+
 async function installed({ version, client, requests }, { validateApiResponse }) {
   const directory = mkdtempSync(join(tmpdir(), 'wind-installed-')), DB_PATH = join(directory, 'wind.db');
   let api, people;
@@ -233,56 +284,7 @@ async function installed({ version, client, requests }, { validateApiResponse })
     }
     // Ticket #14: raise WIND_MIN_CLIENT_BUILD across a GET and a POST, keep help/health reachable while mutations stay 426,
     // then lower the floor and confirm recheckClientUpdate() unlocks via GET /api/health?clientCheck=1 without re-POSTing.
-    const apiClient = await import(`../src/api-client.ts?floor-${version}`);
-    const highFloor = Math.max(Number(client), apiClient.CLIENT_BUILD) + 1;
-    const beforeGate = rows();
-    const realFetch = globalThis.fetch;
-    const seen = [];
-    const proxyFetch = (url, init) => {
-      const target = new URL(String(url));
-      seen.push([init?.method ?? 'GET', `${target.pathname}${target.search}`]);
-      // Forward to the restarted server's current ephemeral port while preserving the client's logical origin.
-      return realFetch(`${api.origin}${target.pathname}${target.search}`, init);
-    };
-    try {
-      await restart({ minBuild: highFloor });
-      apiClient.configureApi(customer.token, () => {});
-      globalThis.fetch = proxyFetch;
-      await assert.rejects(apiClient.request(`${api.origin}/api/orders`), e => e.status === 426 && e.message === 'client_update_required');
-      assert.equal(apiClient.clientUpdateRequired(), true);
-      const blockedBooking = prepare(requests.parcel.book, { requestId: randomUUID(), deadline: Date.now() + 10 * 60_000, phone: customer.phone, price: parcelPrice }).body;
-      await assert.rejects(apiClient.request(`${api.origin}/api/orders`, blockedBooking, 'POST'), e => e.status === 426 && e.message === 'client_update_required');
-      assert.equal(apiClient.clientUpdateRequired(), true);
-      // Negative controls while floor > client build: health/options/read-only support remain reachable; mutations & unauthed thread do not.
-      globalThis.fetch = realFetch;
-      assert.deepEqual(await ok(customer, { method: 'GET', path: '/health' }), { ok: true });
-      assert.equal((await send(customer, { method: 'GET', path: '/auth/options' }, { newerReply: false })).status, 200);
-      assert.equal((await send(customer, { method: 'GET', path: '/support/thread' }, { newerReply: false })).status, 200);
-      assert.equal((await send(null, { method: 'GET', path: '/support/thread' }, { newerReply: false })).status, 401);
-      const blockedSupport = await send(customer, { method: 'POST', path: '/support/messages', body: { body: 'blocked', requestId: randomUUID() } });
-      assert.deepEqual([blockedSupport.status, blockedSupport.value.error], [426, 'client_update_required']);
-      const blockedJob = await send(customer, { method: 'POST', path: '/orders', body: blockedBooking });
-      assert.deepEqual([blockedJob.status, blockedJob.value.error], [426, 'client_update_required']);
-      seen.length = 0;
-      globalThis.fetch = proxyFetch;
-      await assert.rejects(apiClient.recheckClientUpdate(), e => e.status === 426 && e.message === 'client_update_required');
-      assert.deepEqual(seen, [['GET', '/api/health?clientCheck=1']]);
-      assert.equal(apiClient.clientUpdateRequired(), true);
-      globalThis.fetch = realFetch;
-      unchanged(beforeGate, rows(), 'forced-upgrade gate wrote nothing');
-
-      await restart({ minBuild: client });
-      seen.length = 0;
-      globalThis.fetch = proxyFetch;
-      assert.equal(await apiClient.recheckClientUpdate(), true);
-      assert.deepEqual([seen, apiClient.clientUpdateRequired()], [[['GET', '/api/health?clientCheck=1']], false], 'recheck unlocks without re-POSTing');
-      globalThis.fetch = realFetch;
-      unchanged(beforeGate, rows(), 'recheckClientUpdate wrote nothing');
-      await ok(customer, { method: 'GET', path: '/orders' });
-    } finally {
-      globalThis.fetch = realFetch;
-      apiClient.configureApi(null, () => {});
-    }
+    await verifyForcedUpgradeGate({ version, client, customer, parcelPrice, requests, prepare, restart, rows, unchanged, send, ok, getOrigin: () => api.origin });
   } finally {
     await kill().catch(() => {});
     rmSync(directory, { recursive: true, force: true });

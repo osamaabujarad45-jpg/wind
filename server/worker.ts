@@ -25,6 +25,7 @@ const sessionFloor = (now = Date.now()) => [now - SESSION_DAYS * SESSION_DAY_MS,
 const liveSubscriptions = `SELECT p.* FROM push_subscriptions p WHERE p.user_id=? AND EXISTS (SELECT 1 FROM sessions s WHERE s.user_id=p.user_id
   AND (p.auth_session_hash IS NULL OR s.token_hash=p.auth_session_hash) AND ${liveSession})`;
 /** Separate process; PostgreSQL leases, not API timers, own durable delivery. */
+const payloadUrl = (p: OutboxWork['payload']) => p.path ?? (p.kind === 'job' ? '/driver' : `/order/${p.order}`);
 export class DurableWorker {
   private readonly leaseMs: number;
   private readonly maxAttempts: number;
@@ -151,6 +152,24 @@ export class DurableWorker {
   async processRefundReconciliation(): Promise<number> {
     return this.payments.reconcileRefunds(this.refundSweepLimit, this.refundStaleMs);
   }
+  private deliveryMessage(work: OutboxWork, target: { token?: Row; subscription?: Row }, isExpo: boolean) {
+    const p = work.payload;
+    const owner = target.token ?? target.subscription;
+    const lang = owner?.lang as string;
+    if (!isExpo && !target.subscription?.auth_session_hash) {
+      return JSON.stringify({ kind: 'account_update', order: 0, url: '/', lang, eventId: work.event_id });
+    }
+    const recipient = Number(owner?.user_id ?? 0);
+    const body: Record<string, unknown> = {
+      kind: isExpo ? p.kind : webPushKind(p.kind),
+      order: p.order,
+      url: payloadUrl(p),
+      lang,
+      eventId: work.event_id,
+    };
+    if (recipient > 0) body.recipient = recipient;
+    return JSON.stringify(body);
+  }
   async runOnce() {
     try { await this.processDispatchExpiries(); } catch (error) { logServerError('outbox_worker_failed', error); }
     try { await this.processRefundReconciliation(); } catch (error) { logServerError('outbox_worker_failed', error); }
@@ -167,9 +186,7 @@ export class DurableWorker {
       if (!target) { await this.finish(work,'obsolete','expired_or_revoked'); return true; }
       const p=work.payload;
       // A browser not tied to one sign-in may belong to an ended one: it hears that something changed, never what (as deliverOutboxWeb).
-      const unbound=!isExpo && !(target as { subscription: Row }).subscription.auth_session_hash;
-      const message=JSON.stringify(unbound ? { kind:'account_update',order:0,url:'/',lang:(target as { subscription: Row }).subscription.lang,eventId:work.event_id } : { kind:isExpo?p.kind:webPushKind(p.kind),order:p.order,url:p.path ?? (p.kind==='job'?'/driver':`/order/${p.order}`),
-        lang:(((target as { token?: Row }).token ?? (target as { subscription: Row }).subscription).lang as string),eventId:work.event_id });
+      const message = this.deliveryMessage(work, target as { token?: Row; subscription?: Row }, isExpo);
       if (isExpo) {
         if (this.options.expoTransport) await this.options.expoTransport((target as { token: Row }).token,message,target.remaining);
         // Without the owner's credentials this throws, so the attempt retries with backoff and lands in the operator review queue, never delivered.
