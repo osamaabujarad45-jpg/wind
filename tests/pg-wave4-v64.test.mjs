@@ -231,6 +231,10 @@ try {
     } });
     assert.equal(savedRefusalErr.error, 'service_unavailable');
 
+    // Non-admin callers must keep 403 forbidden (never 401 from admin session confirmation or 503) on PG76.
+    assert.equal((await call(`/admin/merchants/${pre77ShopId}/payout`, { token: pre77Applicant.token, expect: 403, body: {} })).error, 'forbidden');
+    assert.equal((await call('/admin/orders/999999999/shop/refund', { token: pre77Applicant.token, expect: 403, body: {} })).error, 'forbidden');
+
     const applyErr = await call('/merchant/apply', { token: pre77Applicant.token, expect: 503, body: {
       name: 'Pre77 Applied', kind: 'bakery', category: 'bakery', city: 'ramallah', point: { latitude: 31.9038, longitude: 35.2034 },
       phone: '0599640011', licenceNo: 'RAM-APP-76', licenceExpiresAt: Date.now() + 86_400_000,
@@ -246,6 +250,10 @@ try {
   } finally {
     await initializePostgres(persistence, target.schema);
   }
+  // Non-admin callers must keep 403 forbidden (never 401) on PG77 payout and refund endpoints.
+  assert.equal((await call(`/admin/merchants/${pre77ShopId}/payout`, { token: pre77Applicant.token, expect: 403, body: {} })).error, 'forbidden');
+  assert.equal((await call('/admin/orders/999999999/shop/refund', { token: pre77Applicant.token, expect: 403, body: {} })).error, 'forbidden');
+
   // After migrating back to v77 and granting finance, the previously PG76-blocked legacy requestId succeeds.
   await persistence.run("UPDATE users SET staff_role = 'finance' WHERE id = ?", staff.user.id);
   await call(`/admin/merchants/${pre77ShopId}`, { token: staff.token, body: {

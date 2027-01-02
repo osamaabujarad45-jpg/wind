@@ -97,7 +97,7 @@ async function retainDenial({ db }: Context, { actor, kind, targetId, body }: Mo
 async function lockForDecision<T>(target: MoneyTarget<T>): Promise<{ locked: T } | { error: 'forbidden' }> {
   try { return { locked: await target.lock() }; }
   catch (error) {
-    if (!forbidden(error)) throw error;
+    if (target.actor.role !== 'admin' || !forbidden(error)) throw error;
     return { error: 'forbidden' };
   }
 }
