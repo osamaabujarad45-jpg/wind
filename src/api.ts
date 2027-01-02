@@ -61,14 +61,11 @@ export const UPDATE_URL = updateLink && updateLink.startsWith('https://') ? upda
 export const api = async <T>(path: string, body?: object, method?: 'GET' | 'POST' | 'PATCH' | 'DELETE', signal?: AbortSignal): Promise<T> => {
   if (ownerDeviceReady) await ownerDeviceReady;
   const revision = apiSessionRevision();
+  const cacheEpoch = orderCacheEpoch;
   const optIn = /^\/(?:orders|jobs|offers|route|price|admin\/orders)(?:[/?]|$)/.test(path);
   const requestPath = optIn && !/[?&]journeyProtocol=/.test(path) ? `${path}${path.includes('?') ? '&' : '?'}journeyProtocol=1` : path;
   const data = await request<T>(`${API_URL}/api${requestPath}`, body, method, signal);
-  if (revision === apiSessionRevision() && /^\/orders(?:\/\d+)?(?:\?|$)/.test(path)) {
-    keepOrders(path, data, revision);
-    if (Array.isArray(data)) void cacheOrderSummaries(data.map(readOrder), !/[?&](?:before|status)=/.test(path));
-    else if (data && typeof data === 'object' && 'service' in data && 'id' in data) void cacheOrderSummaries([readOrder(data)]);
-  }
+  if (revision === apiSessionRevision() && cacheEpoch === orderCacheEpoch) rememberOrders(path, data, revision);
   return data;
 };
 
@@ -80,6 +77,8 @@ const MAX_OFFLINE_BACKOFF_MS = 20_000;
 // What this session last read about its orders, in memory only. A screen opened while the network is down shows it, marked as not
 // updating, instead of a blank page: the captain's address and phone and the customer's code are what the two people at the door need.
 const lastDetails = new Map<string, unknown>();
+const orderWithdrawals = new Set<(id: string) => void>();
+let orderCacheEpoch = 0;
 let lastList: unknown[] = [], lastRevision = 0, lastReadAt = 0;
 function clearOrderCache() {
   lastDetails.clear();
@@ -104,6 +103,20 @@ subscribeApiSessionRevision(() => {
 const LAST_KNOWN_MS = 6 * 60 * 60_000;
 const orderPath = /^\/orders\/(\d+)(?:\?|$)/;
 const activeOnlyPath = /[?&]active=1(?:&|$)/;
+const filteredPath = /[?&](?:before|status)=/;
+function watchOrderWithdrawal(path: string | null, refresh: () => void) {
+  const orderId = path && orderPath.exec(path)?.[1];
+  if (!orderId) return () => {};
+  const withdraw = (id: string) => { if (id === orderId) refresh(); };
+  orderWithdrawals.add(withdraw);
+  return () => { orderWithdrawals.delete(withdraw); };
+}
+function rememberOrders(path: string, data: unknown, revision: number) {
+  if (!/^\/orders(?:\/\d+)?(?:\?|$)/.test(path)) return;
+  keepOrders(path, data, revision);
+  if (Array.isArray(data)) void cacheOrderSummaries(data.map(readOrder), !filteredPath.test(path));
+  else if (data && typeof data === 'object' && 'service' in data && 'id' in data) void cacheOrderSummaries([readOrder(data)]);
+}
 const updated = (order: unknown) => Number((order as { updatedAt?: unknown } | undefined)?.updatedAt) || 0;
 const orderIdOf = (order: unknown) => String((order as { id?: unknown } | undefined)?.id);
 const isOpenOrder = (order: unknown) => {
@@ -112,19 +125,59 @@ const isOpenOrder = (order: unknown) => {
 };
 function pruneCachedDetails(listed: Set<string>, activeOnly: boolean) {
   // The first page holds every open order: one it no longer lists has left this person, as a released job has.
-  for (const [kept, detail] of lastDetails) {
-    if (listed.has(kept)) continue;
-    if (!activeOnly || isOpenOrder(detail)) lastDetails.delete(kept);
+  const activeListIds = lastList.filter(isOpenOrder).map(orderIdOf);
+  const detailIds = [...lastDetails].filter(([, detail]) => !activeOnly || isOpenOrder(detail)).map(([id]) => id);
+  const withdrawn = new Set([...activeListIds, ...detailIds].filter(id => !listed.has(id)));
+  if (!withdrawn.size) return;
+  orderCacheEpoch++;
+  for (const id of withdrawn) {
+    lastDetails.delete(id);
+    orderWithdrawals.forEach(listener => listener(id));
   }
 }
-function keepOrderList(path: string, data: unknown[]) {
-  if (/[?&](?:before|status)=/.test(path)) return;
+// Closed orders retain their receipt offline. Even a valid lost-item number needs a fresh
+// authorization because an intervening pair block need not change the order timestamp.
+function offlineOrder(value: unknown) {
+  const order = value as { status?: string; pairBlocked?: boolean };
+  if (!order?.status) return value;
+  if (isOpenOrder(order) && !order.pairBlocked) return value;
+  return { ...order, contact: null, pickupContact: null, driverPhone: undefined, recipientPhone: null };
+}
+
+const matchFields = ['pickupPoint', 'dropoffPoint', 'pickupNote', 'dropoffNote', 'contact', 'pickupContact', 'driverPhone',
+  'recipientName', 'recipientPhone', 'detail', 'exceptionDetail', 'pendingPickup', 'destinationChange'] as const;
+function lostMatchFields(previous: unknown, value: unknown) {
+  const before = previous as Record<string, unknown> | undefined;
+  const after = value as Record<string, unknown>;
+  return matchFields.some(key => Boolean(before?.[key]) && !after[key]);
+}
+
+function reconcileOrderDetails(rows: unknown[], filtered: boolean) {
+  const changed = new Map<string, unknown>();
+  for (const row of rows) {
+    const id = orderIdOf(row);
+    const previous = lastDetails.get(id) ?? lastList.find(entry => orderIdOf(entry) === id);
+    if (!isOpenOrder(previous)) continue;
+    if (isOpenOrder(row) && !lostMatchFields(previous, row)) continue;
+    lastDetails.delete(id);
+    changed.set(id, row);
+  }
+  if (!changed.size) return;
+  orderCacheEpoch++;
+  if (filtered) lastList = lastList.map(row => changed.get(orderIdOf(row)) ?? row);
+  for (const id of changed.keys()) orderWithdrawals.forEach(listener => listener(id));
+}
+function keepOrderList(path: string, rows: unknown[]) {
+  const data = rows.map(offlineOrder);
+  const filtered = filteredPath.test(path);
+  reconcileOrderDetails(data, filtered);
+  if (filtered) return;
   const activeOnly = activeOnlyPath.test(path);
   const listed = new Set(data.map(orderIdOf));
   const retained = activeOnly ? lastList.filter(order => !listed.has(orderIdOf(order)) && !isOpenOrder(order)) : [];
+  pruneCachedDetails(listed, activeOnly);
   lastList = retained.length ? [...data, ...retained] : data;
   lastReadAt = Date.now();
-  pruneCachedDetails(listed, activeOnly);
 }
 function keepOrders(path: string, data: unknown, revision: number) {
   if (revision !== lastRevision) { lastDetails.clear(); lastList = []; lastRevision = revision; }
@@ -133,13 +186,23 @@ function keepOrders(path: string, data: unknown, revision: number) {
     if (Array.isArray(data)) keepOrderList(path, data);
     return;
   }
+  keepOrderDetail(id, data);
+}
+function keepOrderDetail(id: string, data: unknown) {
   lastReadAt = Date.now();
-  lastDetails.delete(id); lastDetails.set(id, data);
+  const snapshot = offlineOrder(data);
+  const previous = lastDetails.get(id) ?? lastList.find(entry => orderIdOf(entry) === id);
+  if (snapshot !== data || lostMatchFields(previous, snapshot)) {
+    orderCacheEpoch++;
+    lastList = lastList.map(row => orderIdOf(row) === id ? snapshot : row);
+  }
+  lastDetails.delete(id); lastDetails.set(id, snapshot);
   if (lastDetails.size > 12) lastDetails.delete(lastDetails.keys().next().value!);
 }
 function forgetOrder(path: string) {
   const id = orderPath.exec(path)?.[1];
   if (!id) return;
+  orderCacheEpoch++;
   lastDetails.delete(id);
   lastList = lastList.filter(order => String((order as { id?: unknown })?.id) !== id);
 }
@@ -148,6 +211,11 @@ function lastKnownOrder(path: string) {
   if (!id || lastRevision !== apiSessionRevision() || Date.now() - lastReadAt > LAST_KNOWN_MS) return undefined;
   const detail = lastDetails.get(id), row = lastList.find(order => String((order as { id?: unknown })?.id) === id);
   return detail && updated(detail) >= updated(row) ? detail : row;
+}
+
+function retainedOrder(path: string, displayed: boolean, code: string) {
+  if (displayed || !['network', 'server_error', 'unavailable'].includes(code)) return undefined;
+  return lastKnownOrder(path);
 }
 
 function serializedPayload(value: unknown): string {
@@ -246,9 +314,14 @@ export function useApi<T>(path: string | null, pollMs?: number, options?: { refe
         return undefined;
       }
       lastRetryAfterRef.current = e instanceof ApiError ? e.retryAfterMs : undefined;
-      const known = lastRawRef.current?.path === target || !['network', 'server_error', 'unavailable'].includes(code) ? undefined : lastKnownOrder(target);
+      const displayed = lastRawRef.current?.path === target;
+      const known = retainedOrder(target, displayed, code);
       if (known) { lastRawRef.current = { path: target, raw: serializedPayload(known) }; setResult({ path: target, value: known as T }); }
       if (terminal(code)) { dropResultFor(target); forgetOrder(target); }
+      else if (displayed && orderPath.test(target)) {
+        lastRawRef.current = null;
+        setResult(previous => previous?.path === target ? { path: target, value: offlineOrder(previous.value) as T } : previous);
+      }
       hasErrorRef.current = true;
       setError({ path: target, value: code });
       return code;
@@ -293,7 +366,16 @@ export function useApi<T>(path: string | null, pollMs?: number, options?: { refe
       pending = false; tickSeq++;
       if (!stopped && foreground) void tick();
     });
-    return () => { stopped = true; clear(); reached(); sessionChanged(); subscription.remove(); generation.current++; };
+    const unwatch = watchOrderWithdrawal(path, () => {
+      generation.current++;
+      lastRawRef.current = null;
+      setResult(undefined);
+      if (foreground) void load(true);
+    });
+    return () => {
+      stopped = true; clear(); reached(); sessionChanged(); subscription.remove(); generation.current++;
+      unwatch();
+    };
   }, [load, pollMs, refetchOnFocus, path, canLoad]));
   const setData = useCallback((next: T) => {
     if (path !== latestPath.current) return;
@@ -304,8 +386,15 @@ export function useApi<T>(path: string | null, pollMs?: number, options?: { refe
       if (orderPath.test(path)) keepOrders(path, next, apiSessionRevision());
     }
   }, [path]);
+  const invalidateOrder = useCallback(() => {
+    if (!path || !orderPath.test(path)) return;
+    generation.current++;
+    forgetOrder(path);
+    lastRawRef.current = null;
+    setResult(undefined);
+  }, [path]);
   const reload = useCallback(() => load(true), [load]);
-  return { data: data?.path === path ? data.value : undefined, error: error?.path === path ? error.value : undefined, reload, setData };
+  return { data: data?.path === path ? data.value : undefined, error: error?.path === path ? error.value : undefined, reload, setData, invalidateOrder };
 }
 
 // Live driver fix over the server's long-poll (`.../live?since=`): each answer arrives as soon as the driver's next fix
@@ -313,7 +402,7 @@ export function useApi<T>(path: string | null, pollMs?: number, options?: { refe
 // in the path (`?driver=`) so a reassignment starts clean instead of keeping the previous driver's fix.
 // ponytail: long-poll over fetch (auth header, no native module); SSE/WebSocket if one stream must carry more.
 export function useLiveFix<T extends { updatedAt: number }>(path: string | null, stateTag?: string) {
-  const [fix, setFix] = useState<{ path: string; value: T | null; driverChanged: boolean; orderChangeSeq: number }>();
+  const [fix, setFix] = useState<{ path: string; value: T | null; driverChanged: boolean; matchEnded?: boolean; orderChangeSeq: number }>();
   const stateTagRef = useRef(stateTag);
   const activePathRef = useRef<string | null>(null);
   const pendingRef = useRef<AbortController | null>(null);
@@ -347,7 +436,7 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
         pendingRef.current = request;
         const state = stateTagRef.current;
         const suffix = `${path.includes('?') ? '&' : '?'}since=${since}${state == null ? '' : `&stateV=2&state=${encodeURIComponent(state)}`}`;
-        const answer = await api<{ driverLocation: T | null; driverChanged?: boolean; orderChanged?: boolean; driverKey?: string | null }>(
+        const answer = await api<{ driverLocation: T | null; driverChanged?: boolean; matchEnded?: boolean; orderChanged?: boolean; driverKey?: string | null }>(
           `${path}${suffix}`, undefined, undefined, request.signal);
         if (!request.signal.aborted) {
           woken = false;
@@ -359,7 +448,7 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
             failures = 0;
             if (lastFixRaw !== 'changed' || answer.orderChanged) {
               lastFixRaw = 'changed';
-              setFix({ path, value: null, driverChanged: true, orderChangeSeq });
+              setFix({ path, value: null, driverChanged: true, matchEnded: answer.matchEnded, orderChangeSeq });
             }
           } else {
             const { driverLocation } = answer;
@@ -368,7 +457,7 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
             const nextRaw = serializedPayload(driverLocation);
             if (lastFixRaw !== nextRaw || answer.orderChanged) {
               lastFixRaw = nextRaw;
-              setFix({ path, value: driverLocation, driverChanged: false, orderChangeSeq });
+              setFix({ path, value: driverLocation, driverChanged: false, matchEnded: answer.matchEnded, orderChangeSeq });
             }
           }
         }
@@ -422,7 +511,7 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
       subscription.remove();
     };
   }, [path]));
-  return fix?.path === path ? { value: fix.value, driverChanged: fix.driverChanged, orderChangeSeq: fix.orderChangeSeq } : { value: undefined, driverChanged: false, orderChangeSeq: 0 };
+  return fix?.path === path ? fix : { value: undefined, driverChanged: false, matchEnded: false, orderChangeSeq: 0 };
 }
 
 // A refusal that polling cannot fix: the session is gone, the link was revoked, the order was deleted.

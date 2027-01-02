@@ -79,7 +79,8 @@ import { alertAccountId, alertState, alertTarget, registerAlertAccountRoutes } f
 import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type SqliteOutboxRow } from './domain/sqlite-outbox.ts';
 import { registerTreasuryRoutes } from './domain/treasury.ts';
 import { readOwnerMoneyRows, readOwnerMoneyTotals, readSnapshot } from './domain/owner-money.ts';
-import { askedToBlock, orderPairBlocked, pairBlocksTableReady, pairOpenSql, registerPairBlockRoutes } from './domain/pair-blocks.ts';
+import { orderPairBlocks, orderPairBlocked, pairBlocksTableReady, pairOpenSql, registerPairBlockRoutes } from './domain/pair-blocks.ts';
+import { addressExposure, contactWindowStart, orderViewer, shopStops } from './domain/order-privacy.ts';
 import { registerCorridorBoardRoutes } from './domain/corridor-board.ts';
 import { ordersListQuery } from './domain/orders-query.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
@@ -575,6 +576,7 @@ type OrderBatch = {
   reader: typeof persistence; destAvailable: boolean; shopBatch?: ShopBatch; cards?: JobCardData;
   settlements?: Map<number, OrderPaymentSettlement>; offers: Map<number, Offer[]>;
   deliveries: Map<number, Row>; blockedDrivers: Map<number, Row>;
+  pairBlocks: Map<number, boolean>;
   dispatch?: Dispatch; ride?: RideLifecycle; scope?: ResourceScope; shopView?: typeof shop.view;
 };
 async function preloadOrders(rows: Row[], viewer: User): Promise<OrderBatch> {
@@ -613,6 +615,7 @@ async function preloadOrders(rows: Row[], viewer: User): Promise<OrderBatch> {
   const shopView = shopBatch ? registerShop(() => {}, { ...shopDeps, db: reader,
     settings: () => persistence.memo('shopViewSettings', settings) }).view : undefined;
   return { reader, cards, shopBatch, shopView, destAvailable, settlements, offers, deliveries, blockedDrivers,
+    pairBlocks: await orderPairBlocks(persistence, rows, viewer.id),
     ride: new RideLifecycle(reader, fail, orderId => wakeOrderLive(orderId)),
     ...(persistence.backend === 'postgres' && { dispatch: new Dispatch(reader, eligibility, fail), scope: new ResourceScope(reader, fail) }) };
 }
@@ -622,9 +625,8 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
   const reader = batch?.reader ?? persistence;
   const settlements = batch?.settlements;
   cards ??= batch?.cards;
-  const personal = viewer.id === r.customer_id && (!viewer.accountMode || viewer.accountMode === 'personal');
-  const owner = viewer.role === 'admin' || personal;
-  const assigned = viewer.id === r.driver_id && (!viewer.accountMode || viewer.accountMode === 'captain');
+  const identity = orderViewer(r, viewer);
+  const { personal, owner, assigned } = identity;
   const custody = (owner || assigned || r.service === 'shop') && r.status === 'returning' && r.service !== 'ride'
     ? await returnCustody(reader, r) : null;
   const driverTrackingEnded = custody?.supportHasGoods === true;
@@ -645,33 +647,31 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
   const delivery = (viewer.role === 'admin' || personal && r.service === 'parcel')
     && r.status === 'on_hold' && shippingOrder(r) && exceptionReasons.includes(r.exception_reason)
     ? batch ? deliveryDecision(batch.deliveries.get(r.id)) : await deliveryPolicy(r.id) : undefined;
-  const partyPhones = (owner || assigned) && (activeStatuses.includes(r.status) || r.status === 'searching' || r.status === 'requested' || nowMs - contactWindowStart(r) <= DAY);
+  const blocks = batch?.pairBlocks ?? await orderPairBlocks(persistence, [r], viewer.id);
+  const exposure = addressExposure(r, { ...identity, merchant: shopMerchant, shopCustomerWindow },
+    { pairBlocked: blocks.has(r.id), now: nowMs, driverTrackingEnded });
   const isPg = persistence.backend === 'postgres';
   const dispatchInfo = isPg ? await (batch?.dispatch ?? dispatch).summary(r.id, viewer.role === 'driver' ? viewer.id : undefined) : null;
   const rideInfo = await (batch?.ride ?? rideLifecycle).summary(r.id, viewer, r);
   const scopeInfo = isPg ? await (batch?.scope ?? resourceScope).summary(r.id, viewer, r) : null;
   // T33: destination-change visibility and pending card follow the capability, not the dialect.
   // One capability probe per request, not per order in a list.
-  const canChangeDest = (personal || assigned) && (batch?.destAvailable ?? await persistence.memo('destinationAvailable', () => destinationAvailable(persistence)));
-  const pickupChange = (personal || assigned) && rideInfo?.arrivedAt == null ? await pendingPickup(reader, r) : null;
+  const participant = exposure.precise && (personal || assigned);
+  const canChangeDest = participant && (batch?.destAvailable ?? await persistence.memo('destinationAvailable', () => destinationAvailable(persistence)));
+  const pickupChange = participant && rideInfo?.arrivedAt == null ? await pendingPickup(reader, r) : null;
   const destinationChange = canChangeDest && destinationEligible(r)
     ? await pendingDestination(reader, r) : null;
   return {
     id: r.id, customerId: owner || assigned ? r.customer_id : null, driverId: r.driver_id ?? null, service: r.service, shared: !!r.shared,
     ...(r.service === 'parcel' && { priority: r.priority ?? 'standard' }),
     pickupCity: r.pickup_city, dropoffCity: r.dropoff_city,
-    pickupPoint: (owner || assigned) && r.pickup_lat != null ? { latitude: r.pickup_lat, longitude: r.pickup_lng } : null,
-    dropoffPoint: (owner || assigned) && r.dropoff_lat != null ? { latitude: r.dropoff_lat, longitude: r.dropoff_lng } : null,
-    pickupNote: owner || assigned ? r.pickup_note : '', dropoffNote: owner || assigned || shopCustomerWindow ? r.dropoff_note : '',
-    detail: owner || assigned || (shopMerchant && !['completed', 'cancelled', 'returned'].includes(String(r.status))) ? r.detail : '', option: r.option, loadingHelp: !!r.loading_help,
-    contact: partyPhones || shopCustomerWindow ? r.contact : null, // shop contact starts after acceptance and ends at handover
-    pickupContact: partyPhones ? r.pickup_contact ?? (r.service === 'shop' ? null : r.contact) : null,
-    recipientName: owner || assigned ? r.recipient_name ?? '' : '', recipientPhone: partyPhones || shopCustomerWindow ? r.recipient_phone ?? null : null,
+    ...exposure.fields, option: r.option, loadingHelp: !!r.loading_help,
+    ...((personal || assigned) && r.driver_id != null && r.status === 'completed' && { pairBlocked: blocks.get(r.id) ?? false }),
     price: r.price, commission: r.service === 'shop' && !owner && !assigned ? null : r.commission ?? null, status: r.status, // a shop never sees the captain's commission
     ...(canChangeDest && personal && { canChangeDestination: destinationEligible(r) }),
     ...(personal && r.booked_pickup_lat != null && { bookedPickupPoint: bookedPickup(r) }),
-    ...(pickupChange && { pendingPickup: pickupChange }),
-    ...(destinationChange && { destinationChange }),
+    pendingPickup: pickupChange ?? undefined,
+    destinationChange: destinationChange ?? undefined,
     handoverCode: owner ? r.handover_code ?? null : null, // the customer gives it to the driver at delivery
     // SHIP-04: parcel pickup code is shown only to the sender; the assigned captain learns only that pickup requires one.
     ...(personal && r.service === 'parcel' && r.pickup_code ? { pickupCode: r.pickup_code as string } : {}),
@@ -686,7 +686,6 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     resendRequestedAt: (owner || assigned) && (r.status !== 'on_hold' || exceptionReasons.includes(r.exception_reason))
       && (!delivery || r.resend_requested_at >= delivery.since) ? r.resend_requested_at ?? null : null,
     exceptionReason: owner || assigned ? r.exception_reason ?? null : null,
-    exceptionDetail: owner || assigned ? r.exception_detail ?? null : null,
     // Door cash is dispute evidence for the driver who took it and for support; the customer's screen never carries it.
     ...(r.collected_cents != null && (assigned || viewer.role === 'admin') && { collected: { cents: r.collected_cents as number, reason: r.variance_reason ?? null } }),
     // Both parties learn the order is paused; only the reporter sees their own report.
@@ -716,10 +715,10 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     dispute: owner && r.dispute_status ? { status: r.dispute_status, reason: r.dispute_reason, resolution: r.dispute_resolution ?? null,
       credit: r.dispute_credit_code ? { code: r.dispute_credit_code as string, amount: r.dispute_credit_amount as number } : null } : null,
     customerName: owner || assigned ? r.customer_name : '', driverName: r.driver_name ?? undefined,
-    driverPhone: partyPhones ? r.driver_phone ?? undefined : undefined, driverVehicle: r.driver_vehicle ?? null,
+    driverVehicle: r.driver_vehicle ?? null,
     // What the customer matches at the kerb (SYSTEM §4): the plate, to the parties on this order only.
     driverPlate: owner || assigned || viewer.role === 'admin' ? r.driver_plate ?? null : null,
-    driverLocation: live && (owner || assigned) ? { latitude: r.loc_lat, longitude: r.loc_lng, updatedAt: r.loc_at, ageSeconds: Math.max(0, Math.round((Date.now() - r.loc_at) / 1000)),
+    driverLocation: live && exposure.precise && (viewer.role === 'admin' || !blocks.has(r.id)) ? { latitude: r.loc_lat, longitude: r.loc_lng, updatedAt: r.loc_at, ageSeconds: Math.max(0, Math.round((Date.now() - r.loc_at) / 1000)),
       heading: r.loc_heading ?? null, accuracy: r.loc_accuracy ?? null } : null,
     recommendedPrice: r.service === 'shop' ? null : r.recommended_price ?? null, priceRating: visibleShopperRating(owner, r.price_rating), routeKm: r.route_km ?? null,
     ...(r.cash_payer ? { cashPayer: r.cash_payer as CashPayer } : {}),
@@ -766,7 +765,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     ...(dispatchInfo ? { dispatch: dispatchInfo as Order['dispatch'] } : {}),
     ...(rideInfo ? { ride: rideInfo as Order['ride'] } : {}),
     ...(scopeInfo ? { declaredScope: scopeInfo as Order['declaredScope'] } : {}),
-    ...(r.service === 'shop' && { shop: maskShopRatings(await (batch?.shopView ?? shop.view)(r, viewer, driverTrackingEnded, batch?.shopBatch ?? cards?.shop), owner) }),
+    ...(r.service === 'shop' && { shop: shopStops(maskShopRatings(await (batch?.shopView ?? shop.view)(r, viewer, driverTrackingEnded, batch?.shopBatch ?? cards?.shop), owner), exposure.precise) }),
   };
 }
 
@@ -943,8 +942,7 @@ async function getOrder(id: number, viewer: User, liveProtocol = false, recovery
   const r = (await one(`${orderSelect} WHERE o.id = ?`, id)) ?? fail(404, 'not_found');
   const released = viewer.role === 'driver' && r.status === 'searching' &&
     !!(await one('SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?', r.id, viewer.id));
-  const personal = (!viewer.accountMode || viewer.accountMode === 'personal') && r.customer_id === viewer.id;
-  const captain = (!viewer.accountMode || viewer.accountMode === 'captain') && r.driver_id === viewer.id;
+  const { personal, assigned: captain } = orderViewer(r, viewer);
   const canSee = viewer.role === 'admin' || personal || captain ||
     (viewer.role === 'driver' && viewer.status === 'active' && r.status === 'searching' && enabledServices.includes(r.service) && servesFor(viewer.vehicle).includes(r.service)
       && (r.scheduled_for == null || r.scheduled_for <= Date.now() + RELEASE_BEFORE) && !await profileAssignmentRefusal({ id: r.id, service: r.service }, viewer.id)
@@ -961,8 +959,6 @@ async function getOrder(id: number, viewer: User, liveProtocol = false, recovery
     order.driverRating = (await driverStats(order.driverId, order.service)).rating;
   // The make and colour the captain gave (sign-up tells them riders see it), beside the plate and to the same people.
   if (order.driverPlate && (viewer.role === 'admin' || personal)) order.driverCar = await carWords(persistence, Number(order.driverId), order.driverPlate);
-  if ((personal || captain) && r.driver_id != null && r.status === 'completed')
-    order.pairBlocked = await askedToBlock(persistence, viewer.id, Number(personal ? r.driver_id : r.customer_id));
   if (r.status === 'cancelled' && r.service !== 'shop' && (viewer.role === 'admin' || personal || captain)) {
     const by = await cancelledBy(r);
     if (by) order.cancelledBy = by;
@@ -4188,9 +4184,6 @@ async function trackView(token: string) {
   } };
 }
 
-// A dispute advances updated_at, but must never reopen phone, chat or public tracking access.
-function contactWindowStart(r: Row) { return Math.min(r.updated_at, r.completed_at ?? r.updated_at); }
-
 // One dispute per finished order, opened by its customer within a week. Resolution is a recorded
 // decision only; refunds and cash corrections belong to cash settlement.
 route('POST', '/api/orders/:id/dispute', async ({ user, params, body }) => {
@@ -5399,9 +5392,11 @@ async function liveFix(read: () => Promise<LiveRead>, query: URLSearchParams, re
   // Apps from before stateV=2 build the tag without its ride part. Comparing them with it would answer every read at once.
   const tagOf = (snapshot: LiveRead) => query.get('stateV') === '2' ? snapshot.stateTag : snapshot.installedStateTag ?? snapshot.stateTag;
   const stateChanged = (snapshot: LiveRead) => tagOf(snapshot) != null && wantState !== tagOf(snapshot);
+  const ended = (snapshot: LiveRead) => authenticated && query.get('privacy') === '1' && snapshot.holdOpen === false
+    ? { matchEnded: true } : {};
   const now = (await read());
   if (changed(now)) return { driverLocation: null, driverKey: now.driverKey, driverChanged: true,
-    ...(wantState != null && stateChanged(now) ? { orderChanged: true } : {}) };
+    ...ended(now), ...(wantState != null && stateChanged(now) ? { orderChanged: true } : {}) };
   if (wantState == null) {
     // Keep the pre-state parameter contract byte-for-byte stable for installed clients.
     if (!now.driverId || !now.driverKey) return { driverLocation: null, driverKey: null };
@@ -5413,7 +5408,7 @@ async function liveFix(read: () => Promise<LiveRead>, query: URLSearchParams, re
     if (changed(after)) return { driverLocation: null, driverKey: after.driverKey, driverChanged: true };
     return { driverLocation: after.fix, driverKey: after.driverKey };
   }
-  if (stateChanged(now)) return { driverLocation: now.fix, driverKey: now.driverKey, orderChanged: true };
+  if (stateChanged(now)) return { driverLocation: now.fix, driverKey: now.driverKey, orderChanged: true, ...ended(now) };
   // No live source (no driver, or a finished trip): answer at once instead of holding a socket for nothing.
   if (!now.holdOpen && (!now.driverId || !now.driverKey)) return { driverLocation: null, driverKey: null };
   if (!now.holdOpen) return { driverLocation: now.fix, driverKey: now.driverKey };
@@ -5423,8 +5418,8 @@ async function liveFix(read: () => Promise<LiveRead>, query: URLSearchParams, re
   await holdLive(now, req, true);
   const after = (await read());
   if (changed(after)) return { driverLocation: null, driverKey: after.driverKey, driverChanged: true,
-    ...(stateChanged(after) ? { orderChanged: true } : {}) };
-  if (stateChanged(after)) return { driverLocation: after.fix, driverKey: after.driverKey, orderChanged: true };
+    ...ended(after), ...(stateChanged(after) ? { orderChanged: true } : {}) };
+  if (stateChanged(after)) return { driverLocation: after.fix, driverKey: after.driverKey, orderChanged: true, ...ended(after) };
   return { driverLocation: after.fix, driverKey: after.driverKey };
 }
 

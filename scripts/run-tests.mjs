@@ -331,6 +331,7 @@ const suites = [
   "treasury-cm1-w3.test.mjs",
   "merchant-day.test.mjs",
   "pair-blocks.test.mjs",
+  "order-privacy.test.mjs",
   "corridor-reliability-w4.test.mjs",
   "shop-variants-batch-w5.test.mjs",
   "geo-sheet-w5.test.mjs",

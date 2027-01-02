@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { measureMs, redactSensitiveText } from './drill-redaction.mjs';
 
 const tests = ['journey.mjs', 'db-persistence.test.mjs', 'persistence-cleanup.test.mjs', 'db-api.test.mjs', 'pg-review-hardening.mjs', 'pg-dialect.mjs', 'pg-memo.mjs',
-  'pg-contracts.mjs', 'pickup-change.test.mjs', 'order-payment-method.test.mjs', 'pg-wave4-v64.test.mjs', 'pg-merchant-w1b.mjs', 'pg-import.mjs', 'pg-place-withdrawals.mjs', 'account-profiles.test.mjs', 'saved-places-edit.test.mjs', 'parcel-priority.mjs', 'parcel-piece-count.test.mjs', 'recent-recipients.test.mjs', 'ride-for-someone.test.mjs', 'wallet-contract.test.mjs', 'pg-migration-lock.mjs', 'pg-claims.mjs', 'pg-cash.mjs', 'pg-shop.mjs', 'pg-shop-variants.mjs', 'shop-media.test.mjs', 'pg-order-recipient.mjs', 'pg-scheduled-unaccepted.mjs', 'driver-multi-recipient.mjs', 'pg-offers.mjs', 'pg-jobs-pagination.mjs',
+  'pg-contracts.mjs', 'pickup-change.test.mjs', 'order-payment-method.test.mjs', 'pg-wave4-v64.test.mjs', 'pg-merchant-w1b.mjs', 'pg-import.mjs', 'pg-place-withdrawals.mjs', 'account-profiles.test.mjs', 'saved-places-edit.test.mjs', 'parcel-priority.mjs', 'parcel-piece-count.test.mjs', 'recent-recipients.test.mjs', 'ride-for-someone.test.mjs', 'order-privacy.test.mjs', 'wallet-contract.test.mjs', 'pg-migration-lock.mjs', 'pg-claims.mjs', 'pg-cash.mjs', 'pg-shop.mjs', 'pg-shop-variants.mjs', 'shop-media.test.mjs', 'pg-order-recipient.mjs', 'pg-scheduled-unaccepted.mjs', 'driver-multi-recipient.mjs', 'pg-offers.mjs', 'pg-jobs-pagination.mjs',
   'pg-customer-rating.mjs', 'pg-email.mjs', 'firebase-reset.test.mjs', 'pg-staff-roles.mjs', 'pg-support-inbox.mjs', 'pg-support-lost-item.mjs', 'pg-booking-races.mjs', 'database-logging.test.mjs',
   'cross-process-claims.test.mjs', 'runtime-dependencies.test.mjs',
   'commands.mjs', 'commands-sqlite.mjs', 'events.mjs', 'outbox.mjs',
@@ -15,7 +15,7 @@ const tests = ['journey.mjs', 'db-persistence.test.mjs', 'persistence-cleanup.te
   'review-security-admission.mjs', 'review-security-lease.mjs', 'review-security-migration.mjs', 'presence-migration.mjs', 'presence.mjs', 'driver-presence-api.mjs', 'active-gps.mjs',
   'quotes.mjs', 'quotes-routing.mjs', 'native-push.mjs', 'pg-native-push-channel-set.mjs', 'realtime-auth.mjs',
   'dispatch-migration.mjs', 'dispatch.mjs', 'dispatch-races.mjs', 'pg-pooling.mjs', 'pg-cancel-race.mjs', 'ride-lifecycle.mjs', 'ride-lifecycle-races.mjs', 'resource-scope.mjs', 'private-objects.mjs', 'ledger.mjs', 'payments.mjs', 'ops.mjs'];
-const POSTGRES_FLAG_TESTS = new Set(['shop-media.test.mjs', 'firebase-reset.test.mjs', 'account-profiles.test.mjs', 'persistence-cleanup.test.mjs', 'saved-places-edit.test.mjs', 'recent-recipients.test.mjs', 'ride-for-someone.test.mjs', 'pickup-change.test.mjs', 'wallet-contract.test.mjs', 'order-payment-method.test.mjs']);
+const POSTGRES_FLAG_TESTS = new Set(['shop-media.test.mjs', 'firebase-reset.test.mjs', 'account-profiles.test.mjs', 'persistence-cleanup.test.mjs', 'saved-places-edit.test.mjs', 'recent-recipients.test.mjs', 'ride-for-someone.test.mjs', 'order-privacy.test.mjs', 'pickup-change.test.mjs', 'wallet-contract.test.mjs', 'order-payment-method.test.mjs']);
 const CRITICAL_PERSISTENCE_SUITES = [
   'journey.mjs', 'ride-lifecycle.mjs', 'pg-claims.mjs', 'pg-order-recipient.mjs',
   'outbox.mjs', 'native-push.mjs', 'ledger.mjs', 'payments.mjs', 'pg-cash.mjs',

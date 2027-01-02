@@ -14,7 +14,7 @@ import { storage } from '../../storage';
 import { loadMessagesOnly, saveMessagesOnly } from '../../messages-only';
 import { AdminAssign } from '../../admin-assign';
 import { acceptPosition, useDriverWork } from '../../driver-work';
-import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, isServiceCity, serviceCities, withinCityRange, withinPickupCorrection, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, parcelPieceCountText, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, type CityId, aloud } from '../../model';
+import { activeStatuses, isOpen, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, isServiceCity, serviceCities, withinCityRange, withinPickupCorrection, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, parcelPieceCountText, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, type CityId, aloud } from '../../model';
 import { isLiveWatchableStatus, orderLiveStateTag, orderWindows } from '../../order-live-state';
 import { serverOffset } from '../../api-clock';
 import { shareableCode, shareMessage, sendToRecipient } from '../../share-message';
@@ -96,6 +96,52 @@ export default function OrderScreen() {
   return <OrderDetail key={`${me?.user.id}:${me?.user.role}:${me?.accountProfile?.revision ?? ''}:${id ?? ''}`} me={me} />;
 }
 
+function liveOrderPath(id: string, order?: Order) {
+  if (!order || !isLiveWatchableStatus(order.status)) return null;
+  const path = `/orders/${id}/live?privacy=1`;
+  if (!order.driverId || !tracksAssignment(order)) return path;
+  const epoch = order.assignmentEpoch == null ? '' : `&assignment=${order.assignmentEpoch}`;
+  return `${path}&driver=${order.driverId}${epoch}`;
+}
+
+function tracksAssignment(order: Order) {
+  return !order.driverTrackingEnded && activeStatuses.includes(order.status);
+}
+
+function trackingKey(order?: Order) {
+  if (!order || !tracksAssignment(order)) return null;
+  return `${order.id}:${order.driverId}:${order.assignmentEpoch ?? order.assignedAt ?? ''}`;
+}
+
+// A stale fix is useful only for this assignment. Even an A→B→A reassignment starts with an empty map.
+function useAssignmentFix(order: Order | undefined, pushed: Order['driverLocation'] | undefined) {
+  const assignment = trackingKey(order);
+  const fresh = pushed === undefined ? order?.driverLocation : newerFix(pushed, order?.driverLocation);
+  const [kept, setKept] = useState<{ assignment: string | null; fix: Order['driverLocation'] }>({ assignment: null, fix: null });
+  const fix = fresh ?? (kept.assignment === assignment ? kept.fix : null);
+  const visible = assignment ? fix : null;
+  if (kept.assignment !== assignment || kept.fix !== visible) setKept({ assignment, fix: visible });
+  return visible;
+}
+
+function useMatchedOrder(id: string, captain: boolean) {
+  const { data: polled, error, reload, setData, invalidateOrder } = useApi<Order>(orderDetailPath(id), effectiveRuntime().values.orderRefreshMs);
+  const pushed = useLiveFix<NonNullable<Order['driverLocation']>>(liveOrderPath(id, polled), polled ? orderLiveStateTag(polled) : undefined);
+  const revoked = pushed.matchEnded || (pushed.driverChanged && captain);
+  const shown = useAssignmentFix(revoked || pushed.driverChanged ? undefined : polled, pushed.value);
+  const order = useMemo(() => {
+    if (revoked || !polled) return undefined;
+    if (pushed.driverChanged) return { ...polled, driverName: undefined, driverPhone: undefined, driverLocation: null };
+    return { ...polled, driverLocation: shown };
+  }, [polled, shown, pushed.driverChanged, revoked]);
+  const needsRefresh = revoked || pushed.driverChanged || pushed.orderChangeSeq > 0;
+  useEffect(() => {
+    if (revoked) invalidateOrder();
+    if (needsRefresh) void reload();
+  }, [pushed.orderChangeSeq, needsRefresh, revoked, invalidateOrder, reload]);
+  return { order, pushed, error, reload, setData };
+}
+
 function OrderDetail({ me }: { me: Me | null }) {
   const { palette, colors, stateLook } = useTheme();
   const textScale = useTextScale(), largeText = textScale > wrapAbove;
@@ -109,28 +155,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     return label ? `${title}: ${label}` : title;
   };
   const { time } = useFormat();
-  const { data: polled, error, reload, setData } = useApi<Order>(orderDetailPath(id), effectiveRuntime().values.orderRefreshMs);
-  // The driver's position comes over the live push as soon as it is stored; the 4 s poll carries everything else.
-  const livePath = polled && isLiveWatchableStatus(polled.status)
-    ? polled.driverId && !polled.driverTrackingEnded && activeStatuses.includes(polled.status)
-      ? `/orders/${id}/live?driver=${polled.driverId}${polled.assignmentEpoch == null ? '' : `&assignment=${polled.assignmentEpoch}`}`
-      : `/orders/${id}/live`
-    : null;
-  const pushed = useLiveFix<NonNullable<Order['driverLocation']>>(livePath, polled ? orderLiveStateTag(polled) : undefined); // A→B→A restarts the watch (Sol R3-M3)
-  // The server stops sending a fix after 120 s; keep the last one seen for this order and assignment so the map shows
-  // it faded as "last known" instead of dropping the car (a reload, another order or another driver starts without it).
-  const fresh = polled && pushed.value !== undefined ? newerFix(pushed.value, polled.driverLocation) : polled?.driverLocation;
-  const assignment = polled && `${polled.id}:${polled.driverId}:${polled.assignmentEpoch ?? polled.assignedAt ?? ''}`; // A→B→A is a new assignment (Sol M5)
-  const [kept, setKept] = useState<{ assignment: string; fix?: NonNullable<Order['driverLocation']> }>();
-  if (assignment && (kept?.assignment !== assignment || (fresh && fresh !== kept?.fix))) {
-    setKept({ assignment, fix: fresh ?? undefined });
-  }
-  const shown = polled?.driverTrackingEnded ? null : fresh ?? (polled && kept?.assignment === assignment && activeStatuses.includes(polled.status) ? kept?.fix : null) ?? null;
-  // A reassignment invalidates the snapshot's driver: hide the old car and name
-  // even while the refresh that brings the new driver is failing.
-  const order = useMemo(() => polled && { ...polled, ...(pushed.driverChanged
-    ? { driverName: undefined, driverPhone: undefined, driverLocation: null }
-    : { driverLocation: shown }) }, [polled, shown, pushed.driverChanged]);
+  const { order, pushed, error, reload, setData } = useMatchedOrder(id, me?.user.role === 'driver');
   // Destination editing appears in the order details and above the chat composer. Keep the draft in this stable
   // order screen so moving the card between those parents cannot discard a landmark, pin or quoted preview.
   const [destinationDraft, setDestinationDraft] = useState<DestinationChangeDraft>(() => emptyDestinationDraft(order));
@@ -150,7 +175,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   }, [destinationSeed]);
   // The server's attempt ceiling wins over the reason's suggestion (SHIP-08, Sol R2-M6): one recommendation, one primary action.
   const suggested = order?.reattemptAllowed === false ? 'return' : suggestedNextAction(order ? order.exceptionReason : null);
-  useOrderAnnouncements(polled, me?.user, c);
+  useOrderAnnouncements(order, me?.user, c);
   const [busy, setBusy] = useState<string | null>(null);
   const acting = useRef(false); // two taps before a re-render both saw busy === null; accept, cancel and arrive carry no request id
   const focusRevision = useRef(0);
@@ -159,7 +184,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [actionFailure, setActionError] = useState<string | {
     cancelId: number; customerId: number; service: Order['service']; updatedAt: number; session: number; error: ApiError;
   }>('');
-  const proofContext = `${id}:${me?.user.id}:${polled?.driverId}:${polled?.assignedAt}:${polled?.recovery?.assignmentEpoch}:${polled?.journey?.boarding?.pinRevision}:${polled?.ride?.boardingLocked}:${polled?.status}:${polled?.safetyHold}:${polled?.proofVersion}`;
+  const proofContext = `${id}:${me?.user.id}:${order?.driverId}:${order?.assignedAt}:${order?.recovery?.assignmentEpoch}:${order?.journey?.boarding?.pinRevision}:${order?.ride?.boardingLocked}:${order?.status}:${order?.safetyHold}:${order?.proofVersion}`;
   const [proofInput, setProofInput] = useState({ context: proofContext, value: '' });
   if (proofInput.context !== proofContext) setProofInput({ context: proofContext, value: '' });
   const code = proofInput.context === proofContext ? proofInput.value : '';
@@ -171,7 +196,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [advanceLocked, setAdvanceLocked] = useState<string | null>(null);
   const advanceAttempt = useRef<{ orderId: number; body: AdvanceRequest } | null>(null);
   const [proofReset, setProofReset] = useState({ id, reason: '', done: false });
-  const problemContext = `${id}:${polled?.status}`;
+  const problemContext = `${id}:${order?.status}`;
   const [problemState, setProblemState] = useState<{ context: string; reason: ExceptionReason | 'wrong_or_missing_item' | typeof pickupRefusal; detail?: PickupRefusalDetail; note: string }>({ context: problemContext, reason: 'absent', note: '' });
   const problem = problemState.context === problemContext ? problemState : { context: problemContext, reason: 'absent' as const, note: '' };
   const setProblem = (next: { reason: ExceptionReason | 'wrong_or_missing_item' | typeof pickupRefusal; detail?: PickupRefusalDetail; note: string } | ((prev: { reason: ExceptionReason | 'wrong_or_missing_item' | typeof pickupRefusal; detail?: PickupRefusalDetail; note: string }) => { reason: ExceptionReason | 'wrong_or_missing_item' | typeof pickupRefusal; detail?: PickupRefusalDetail; note: string })) =>
@@ -183,7 +208,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const seals = sealProof.context === proofContext ? sealProof.checks : {};
   const setSeals = (checks: Record<number, boolean>) => setSealProof({ context: proofContext, checks });
   const problemAttempt = useRef<{ orderId: number; status: string; proofVersion?: number; requestId: string } | null>(null);
-  const driverRecovery = useDriverRecovery(polled, me?.user.id, !error && me?.user.role === 'driver' && !busy,
+  const driverRecovery = useDriverRecovery(order, me?.user.id, !error && me?.user.role === 'driver' && !busy,
     reload, next => { setData(next); work.update(next); }, () => { setAdvanceLocked(null); setActionError(''); advanceAttempt.current = null; problemAttempt.current = null; });
   const [decision, setDecision] = useState({ id, reason: '' });
   const [dispute, setDispute] = useState({ id, reason: '' });
@@ -234,7 +259,13 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [topBar, setTopBar] = useState(0);
   const navigating = !!order && me?.user.role === 'driver' && order.driverId === me.user.id;
   const { road, approach, onRoute, eta, km, avoids, through, closed, steps: navSteps, navLine } = useRoad(order, navigating ? language : null);
-  useEffect(() => { if (pushed.driverChanged || pushed.orderChangeSeq > 0) void reload(); }, [pushed.driverChanged, pushed.orderChangeSeq, reload]);
+  useEffect(() => {
+    if (order && isOpen(order)) return;
+    setCallTarget(null);
+    setRecipientOpen(false);
+    setRecipientName('');
+    setRecipientPhone('');
+  }, [order]);
   // Live ETA ignores checkpoints; a recent slow/closed report on the route drops its upper bound (SPEC-road-aware-eta.md).
   const roads = useApi<Road[]>(eta ? '/roads' : null, 60_000).data ?? [];
   const alerts = order ? roadAlerts(roads, order.pickupCity, order.dropoffCity) : [];
@@ -447,7 +478,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const offlineIdle = me?.capabilities?.driverPresence !== false && !work.orders.length && work.presenceState !== 'online';
   const atPickup = order.status === 'at_pickup';
   const canDispute = isCustomer && windows?.disputable;
-  const contactVisible = activeStatuses.includes(order.status) || windows?.recent;
+  const contactVisible = !order.pairBlocked && (activeStatuses.includes(order.status) || (finishedStatuses.includes(order.status) && windows?.recent));
 
   async function act(key: string, path: string, body: object = {}, after?: () => void) {
     if (!order || busy || acting.current || key === 'accept' && (!work.known || !canTake(work.orders, order.service, order, me?.user.vehicle ?? null))) return;
@@ -907,7 +938,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       <CancelOrderCard key={`cancel-${order.id}`} order={order} busy={busy === 'cancel'}
         onKeep={() => closePanel('cancel', () => setCancelSheet({ id, open: false }))}
         onConfirmCancel={reason => { void act('cancel', `/orders/${order.id}/cancel`, reason ? { reason } : {}, () => { setSheetBeforePanel(null); setCancelSheet({ id, open: false }); }); }} />}
-    {callTarget?.id === id && (isAdmin || contactVisible) && <TripCallModal visible name={callTarget.name} phone={callTarget.phone}
+    {callTarget?.id === id && (isAdmin || contactVisible) && (callTarget.phone === order.contact || callTarget.phone === order.driverPhone) && <TripCallModal visible name={callTarget.name} phone={callTarget.phone}
       onDial={() => {
         const p = callTarget.phone;
         setCallAttempts(prev => ({ id, count: (prev.id === id ? prev.count : 0) + 1 }));
