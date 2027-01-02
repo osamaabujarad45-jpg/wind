@@ -19,6 +19,9 @@ ENV EXPO_PUBLIC_API_URL=${EXPO_PUBLIC_API_URL} EXPO_PUBLIC_SUPPORT_WHATSAPP=${EX
 # Metro tree shaking: drops unused library exports (674 -> 482 kB gzip, SPEC-web-bundle.md).
 ENV EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH=1 EXPO_UNSTABLE_TREE_SHAKING=1
 RUN NODE_OPTIONS="--max-old-space-size=${WIND_BUILD_HEAP_MB}" npx expo export --platform web --max-workers 1
+# Production images mount the verified release read-only at /app/web/tiles.
+# Never copy the checkout's QA archive into the runtime image.
+RUN rm -rf /app/dist/tiles && mkdir /app/dist/tiles
 COPY infra/vm-israel/build-release.sh infra/vm-israel/publish-apk.sh ./infra/vm-israel/
 RUN bash infra/vm-israel/build-release.sh --stage-guide dist
 COPY server ./server

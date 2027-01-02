@@ -214,6 +214,26 @@ mv -T "$WORK/windapi" "$REL"
 chown -R root:root "$REL" && chmod 755 "$REL" "$REL/backup.sh"
 sudo -u wind test -x "$REL/backup.sh" 8<&- || { say "backup.sh is not executable by wind"; exit 1; }
 
+# Publish immutable map objects before any new HTML can be reached. The active
+# API serves its own verified manifest and changes with the release symlink.
+# A failed dry run can leave verified objects, never a new live manifest.
+as_wind /opt/node/bin/node "$REL/server/map-release.ts" "$REL/web/tiles" > "$WORK/map-files"
+[ -s "$WORK/map-files" ] || { say "empty production map inventory"; exit 1; }
+grep -Fq 'handle /tiles/manifest.json' /etc/caddy/Caddyfile || { say "install the map Caddy configuration first"; exit 1; }
+install -d -m 755 /srv/wind-tiles
+while IFS= read -r -d '' name; do
+  case "$name" in /*|*..*|*\\*) say "unsafe map asset path"; exit 1;; esac
+  src="$REL/web/tiles/$name"
+  dst="/srv/wind-tiles/$name"
+  if [ -e "$dst" ]; then
+    cmp -s -- "$src" "$dst" || { say "immutable map conflict: $name"; exit 1; }
+  else
+    install -D -m 644 -- "$src" "$dst.new-$STAMP"
+    mv -T -- "$dst.new-$STAMP" "$dst"
+  fi
+  sudo -u caddy test -r "$dst" 8<&- || { say "Caddy cannot read $name"; exit 1; }
+done < "$WORK/map-files"
+
 # Dry run on a copy of the live data, while the live release keeps serving.
 DRY=$(mktemp -d); chown wind:wind "$DRY"
 if [ -s "$DB" ]; then

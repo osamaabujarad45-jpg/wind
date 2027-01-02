@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { themeModules } from './theme-mock.mjs';
 import { aloud } from '../src/model.ts';
+import { compileStyle, liberty } from '../scripts/build-map-styles.mjs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const page = read('../public/map.html');
@@ -343,24 +344,14 @@ assert.doesNotMatch(segment('function drawCars()', 'function drawUser()'), /drop
   ctx.webglLost = false; ctx.buildingLayers = []; ctx.apply(false);
   assert.equal(tilt.hidden, true, 'tilt hides when the loaded style has no building extrusion layers');
 }
-{ // Day after Night gives every layer back the style's own paint and visibility.
-  const props = { 'water.fill-color': '#a0c8f0', 'aeroway.fill-color': '#e0e0e0' }, vis = { 'texture.visibility': 'visible' }, layoutCalls = [];
-  const layers = [{ id: 'water', type: 'fill' }, { id: 'aeroway', type: 'fill' }, { id: 'texture', type: 'fill', paint: { 'fill-pattern': 'x' } }, { id: 'poi_pharmacy', type: 'symbol', layout: { 'text-field': ['get', 'name'] } }, { id: 'cars', type: 'symbol' }, { id: 'building-3d', type: 'fill-extrusion' }, { id: 'structures', type: 'fill-extrusion', 'source-layer': 'building' }];
-  const map = { getStyle: () => ({ layers }), getLayer: () => true, getPaintProperty: (id, k) => props[`${id}.${k}`], setPaintProperty: (id, k, v) => { props[`${id}.${k}`] = v; },
-    getLayoutProperty: (id, k) => vis[`${id}.${k}`], setLayoutProperty: (id, k, v) => { layoutCalls.push([id, k, v]); vis[`${id}.${k}`] = v; } };
-  const ctx = { map, config: { language: 'en' }, M: { water: '#0B1C24', resid: '#132019', blockLine: '#0A1411' }, labelField: () => 'name' };
-  runInNewContext(`let night = true; ${segment('const stylePaint = new Map()', '// Day ↔ Night on the running map')} globalThis.restyle = restyle; globalThis.setNight = v => { night = v; }; globalThis.buildings = () => buildingLayers;`, ctx);
-  ctx.restyle();
-  assert.equal(props['water.fill-color'], '#0B1C24'); assert.equal(props['aeroway.fill-color'], '#132019', 'Night paints the rest of the ground');
-  assert.equal(vis['texture.visibility'], 'none', 'Night hides Day textures');
-  assert.equal(vis['building-3d.visibility'], 'none'); assert.deepEqual(plain(ctx.buildings()), ['building-3d', 'structures'], 'every building extrusion layer (by id or source-layer) is collected for the 3D control');
-  ctx.setNight(false); Object.assign(ctx.M, { water: '#CBDBE4' }); ctx.restyle();
-  assert.equal(props['water.fill-color'], '#CBDBE4', 'Day water takes the Day palette');
-  assert.equal(props['aeroway.fill-color'], '#e0e0e0', 'a layer only Night painted gets the style colour back');
-  assert.equal(vis['texture.visibility'], 'visible', 'Day restores the texture');
-  assert.deepEqual(layoutCalls.find(([id, property]) => id === 'poi_pharmacy' && property === 'icon-image'), ['poi_pharmacy', 'icon-image', null]);
-  assert.equal(layoutCalls.some(([id, property]) => id === 'cars' && property === 'icon-image'), false, 'cars keep their icon image');
-  assert.ok(layoutCalls.some(([id, property]) => id === 'poi_pharmacy' && property === 'text-field'), 'POI labels remain language fields');
+{ // Compiled Day/Night styles own basemap colors, so theme changes need no layer mutation loop.
+  const day = compileStyle(liberty, 'day', 'ar', '/tiles/west-bank-ci.pmtiles');
+  const night = compileStyle(liberty, 'night', 'ar', '/tiles/west-bank-ci.pmtiles');
+  assert.equal(day.transition.duration, 0);
+  assert.equal(night.transition.duration, 0);
+  assert.equal(day.layers.find(layer => layer.id === 'background').paint['background-color'], '#E9EAED');
+  assert.equal(night.layers.find(layer => layer.id === 'background').paint['background-color'], '#111419');
+  assert.equal(page.includes('function restyle'), false, 'theme switches do not retain the O(layers) restyle loop');
 }
 { // A tap on a mapped place names it as its label reads (the reader's language first, never a Hebrew-only name); roads and land are not places.
   const sent = [];
@@ -386,8 +377,8 @@ assert.doesNotMatch(segment('function drawCars()', 'function drawUser()'), /drop
     return out[0]?.name;
   };
   assert.equal(tappedName('ar', { name: 'صيدلية', 'name:en': 'Pharmacy' }), 'صيدلية');
-  assert.equal(tappedName('ar', { name: 'RESHIT' }), 'RESHIT');
-  assert.equal(tappedName('ar', { name: 'בית', 'name:en': 'Beit' }), 'Beit');
+  assert.equal(tappedName('ar', { name: 'RESHIT' }), undefined);
+  assert.equal(tappedName('ar', { name: 'בית', 'name:en': 'Beit' }), undefined);
   assert.equal(tappedName('en', { 'name:ar': 'حوارة', 'name:latin': 'Huwara' }), 'Huwara');
   const click = segment("  map.on('click', e => {", "  map.on('moveend',");
   assert.match(click, /if \(!pinning\(\)\) \{ if \(state\.mode === 'browse'\) placeTap\(e\); return; \}/, 'browse taps open a place and never move the map');
@@ -605,19 +596,17 @@ function hostHarness() {
   const ctx = { state: { mode: 'route' }, map: { getMinZoom: () => 0, setMinZoom() {}, setPadding: () => calls.push('padding'), jumpTo: () => calls.push('jump') },
     minZoom: () => 0, drawPin() {}, pinEl: {}, pinBase: {}, canvasLabel() {}, free: () => false, pinning: () => false, still: () => false,
     mapEl: { classList: { toggle: (name, enabled) => calls.push([name, enabled]) } },
-    applyThreeD: () => calls.push('threeD'), drawStops: () => calls.push('stops'), refit: () => calls.push('refit') };
+    applyThreeD: () => calls.push('threeD'), drawStops: () => calls.push('stops'), refit: () => calls.push('refit'), applyAerial: () => calls.push('aerial') };
   runInNewContext(`let drawnMode = 'pin', moved = true, pinDragged = true; ${segment('function applyMode()', "map.once('style.load'")} applyMode();`, ctx);
   assert.ok(calls.indexOf('threeD') >= 0 && calls.indexOf('threeD') < calls.indexOf('refit'), 'pin → route: the pitch settles first, so its jump cannot cancel the new fitBounds');
+  assert.ok(calls.includes('aerial'), 'a mode change re-evaluates the aerial overlay');
   assert.ok(calls.some(([name, enabled]) => name === 'placing-pin' && enabled === false), 'leaving pin mode returns credits to the lower corner');
 }
-{ // Live Day ↔ Night never repaints or records Wind's own layers as the basemap's.
-  const touched = [];
-  const layers = [{ id: 'water', type: 'fill' }, { id: 'road-casing', type: 'line' }, { id: 'road', type: 'line' }, { id: 'approach', type: 'line' }, { id: 'cars', type: 'symbol' }];
-  const map = { getStyle: () => ({ layers }), getLayer: () => true, getPaintProperty: () => '#000', setPaintProperty: id => touched.push(id), getLayoutProperty: () => 'visible', setLayoutProperty() {} };
-  const ctx = { map, config: { language: 'en' }, M: { water: '#0B1C24', casing: '#111' }, labelField: () => 'name' };
-  runInNewContext(`let night = true; ${segment('const stylePaint = new Map()', '// Day ↔ Night on the running map')} globalThis.restyle = restyle;`, ctx);
-  ctx.restyle(); ctx.restyle();
-  assert.deepEqual([...new Set(touched)], ['water'], 'only basemap layers are themed');
+{ // Theme switching is a single precompiled style diff.
+  assert.match(page, /map\.setStyle\(styleFor\(night\), \{ diff: true/);
+  assert.match(page, /const collectBuildingLayers = \(/);
+  const styleSwitch = page.slice(page.indexOf('const OWN_LAYERS'), page.indexOf('let aerialActive'));
+  assert.doesNotMatch(styleSwitch, /for \(const layer of map\.getStyle\(\)\.layers\)/, 'style changes do not scan and repaint every basemap layer');
 }
 { // A Hebrew-only label in the same hit box never hides a named place beside it.
   const sent = [];

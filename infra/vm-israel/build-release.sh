@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build a Wind API release tree in the cloud sandbox from a synced workspace (docs/operations/deploy.md, 16 November host).
 # It mirrors the Dockerfile: production web export, runtime dependency closure, then the deploy.md assembly.
-# Usage: WIND_API_HOST=<public host> bash -s <workspace> <label> < release-remote.sh
+# Usage: WIND_API_HOST=<public host> WIND_TILES_DIR=<verified release> bash infra/vm-israel/build-release.sh <workspace> <label>
 # Output: /home/agent/releases/wind-<label>.tar.gz plus its .sha256 file. It never touches the workspace's node_modules.
 set -euo pipefail
 # Docker and the VM package identical script bytes. Only the HTML URL changes.
@@ -65,6 +65,8 @@ trap 'exit 143' TERM
 STAGE=$(mktemp -d /tmp/wind-release-XXXXXX)
 mkdir -p "$OUT"
 cd "$WS"
+TILES=$(realpath -e -- "${WIND_TILES_DIR:?set WIND_TILES_DIR to the verified West Bank release directory}")
+node server/map-release.ts "$TILES" >/dev/null
 rm -rf dist api-runtime
 EXPO_PUBLIC_API_URL=https://$API_HOST EXPO_PUBLIC_SUPPORT_WHATSAPP=972597127547 WIND_RELEASE=1 WIND_LOCAL_TEST=0 \
   NODE_ENV=production EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH=1 EXPO_UNSTABLE_TREE_SHAKING=1 \
@@ -75,7 +77,11 @@ T="$STAGE/windapi"; mkdir -p "$T"
 cp -a server "$T/server"
 cp -a api-runtime/src "$T/src"
 cp -a api-runtime/node_modules "$T/node_modules"
+# The export contains only the CI overview. Never ship it, even beside a valid manifest.
+rm -rf -- dist/tiles
 cp -a dist "$T/web"
+node server/map-release.ts "$TILES" "$T/web/tiles"
+unset WIND_TILES_DIR # dry-run the packaged files, independent of the source directory
 stage_guide "$T/web"
 cp assets/icon.png "$T/web/wind-icon.png"
 install -m 755 infra/vm-israel/backup.sh "$T/backup.sh" # run by the unprivileged service user; writes the API's last-ok marker

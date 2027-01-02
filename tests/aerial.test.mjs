@@ -192,10 +192,12 @@ try {
   const page = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.doesNotMatch(page, /geomolg\.ps/, 'map.html CSP and tile URL use only our own origin, never geomolg.ps directly');
   const start = page.indexOf('let aerialActive = false');
-  const end = page.indexOf('window.windApplyAerial = applyAerial;', start) + 'window.windApplyAerial = applyAerial;'.length;
+  const end = page.indexOf('let startMarker, endMarker;', start);
   const sources = new Map(), layers = new Map(), paint = new Map(), sent = [];
   const styleLayers = [{ id: 'land', type: 'fill' }, { id: 'road_primary', type: 'line' }, { id: 'place_label', type: 'symbol' }];
-  let restyled = 0;
+  // The generated styles use hyphens. Keep the underscore case for older layers too.
+  styleLayers.splice(1, 0, { id: 'road-major-casing', type: 'line' }, { id: 'road-major', type: 'line' });
+  const roadRule = page.slice(page.indexOf('const aboveAerial ='), page.indexOf('function transformStyle('));
   const ctx = {
     location: { origin: 'https://wind.example' },
     state: { mode: 'pin', aerial: true },
@@ -203,8 +205,6 @@ try {
     pinning: () => ctx.state.mode === 'pin',
     webglLost: false,
     failed: false,
-    window: {},
-    restyle: () => { restyled += 1; },
     send: msg => sent.push(msg),
     map: {
       getStyle: () => ({ layers: styleLayers }),
@@ -218,19 +218,37 @@ try {
       setPaintProperty: (id, prop, val) => paint.set(`${id}\n${prop}`, val),
     },
   };
-  runInNewContext(page.slice(start, end), ctx);
+  runInNewContext(roadRule + page.slice(start, end), ctx);
   const plain = v => JSON.parse(JSON.stringify(v));
-  ctx.window.windApplyAerial();
+  ctx.applyAerial();
   assert.equal(sources.get('wind-aerial').attribution, 'GeoMOLG 2024', 'credits include GeoMOLG 2024');
   assert.deepEqual(plain(sources.get('wind-aerial').tiles), ['https://wind.example/api/map/aerial/{z}/{x}/{y}.jpg']);
-  assert.equal(layers.get('wind-aerial').before, 'road_primary', 'aerial raster sits under roads and labels');
+  assert.equal(layers.get('wind-aerial').before, 'road-major-casing', 'aerial raster sits under the first road casing');
+  assert.equal(paint.get('road-major-casing\nline-opacity'), 0.55);
+  assert.equal(paint.get('road-major\nline-opacity'), 0.72);
+  assert.equal(paint.get('road_primary\nline-opacity'), 0.72);
   assert.equal(paint.get('place_label\ntext-color'), '#FFFFFF', 'labels boosted for readability over roofs');
   // Tile error before any aerial tile loads -> quietly falls back to normal style and notifies host.
-  ctx.window.windAerialError();
+  ctx.aerialTileError();
   assert.equal(layers.has('wind-aerial'), false, 'aerial layer removed on tile failure');
   assert.equal(sources.has('wind-aerial'), false, 'aerial source removed on tile failure');
-  assert.ok(restyled >= 1, 'normal map style restored on fallback');
+  for (const property of ['road_primary\nline-opacity', 'road-major-casing\nline-opacity', 'road-major\nline-opacity',
+    'place_label\ntext-color', 'place_label\ntext-halo-color', 'place_label\ntext-halo-width']) {
+    assert.equal(paint.get(property), '#000', property + ' restored on fallback');
+  }
+  assert.equal(paint.has('land\nfill-color'), false, 'aerial mode leaves unrelated fills alone');
   assert.deepEqual(plain(sent), [{ type: 'aerial-fallback' }]);
+
+  // After a new style load, switching back to the base map must restore the new palette.
+  runInNewContext('aerialBroken = false; applyAerial(); aerialTileLoaded();', ctx);
+  paint.set('place_label\ntext-color', '#f4f6fa');
+  ctx.styleAerialOverlays();
+  ctx.aerialTileError();
+  ctx.aerialTileError();
+  assert.ok(layers.has('wind-aerial'), 'a working layer tolerates two intermittent tile errors');
+  ctx.aerialTileError();
+  assert.equal(layers.has('wind-aerial'), false);
+  assert.equal(paint.get('place_label\ntext-color'), '#f4f6fa');
 
   console.log('Aerial tile math, proxy guards/LRU/magic-bytes, and map.html aerial layer tests passed');
 } finally {

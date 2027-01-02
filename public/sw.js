@@ -93,10 +93,10 @@ function pushNotificationPayload(raw) {
 }
 // Only the two public entry URLs get an offline document. Never persist a URL
 // with query parameters (tokens, search terms), a data response or a redirect.
-const STATIC_CACHE = 'wind-static-v3';
+const STATIC_CACHE = 'wind-static-v4';
 const SHELL_CACHE = 'wind-shell-v3';
 const CACHE_ENABLED = !new URL(self.location.href).searchParams.has('off');
-const immutable = /^\/(?:_expo\/static\/(?:js|css)\/[^?]+-[a-f0-9]{32}\.(?:js|css)|assets\/[^?]+\.[a-f0-9]{32}\.(?:woff2|png|jpg)|vendor\/maplibre-[\d.]+\/[\w.-]+\.(?:m?js|css))$/;
+const immutable = /^\/(?:_expo\/static\/(?:js|css)\/[^?]+-[a-f0-9]{32}\.(?:js|css)|assets\/[^?]+\.[a-f0-9]{32}\.(?:woff2|png|jpg)|vendor\/(?:maplibre-[\d.]+|pmtiles-4\.5\.0)\/[\w.-]+\.(?:m?js|css)|tiles\/(?:style-(?:day|night)-[a-f0-9]+\.json|fonts\/[^?]+\.pbf|sprites\/ofm_f384(?:@2x)?\.(?:json|png)))$/;
 const hasSetCookie = headers => {
   if (headers?.has?.('set-cookie')) return true;
   return headers?.get?.('set-cookie') != null;
@@ -110,8 +110,13 @@ const isPublic = response => {
 };
 const isHtmlContentType = response => /^text\/html(?:\s*;|$)/i.test(response.headers?.get?.('content-type') || '');
 const isPublicShellResponse = response => isPublic(response) && isHtmlContentType(response);
-const isPublicAssetResponse = response =>
-  isPublic(response) && /^(?:application\/javascript|text\/(?:javascript|css)|image\/|font\/)/i.test(response.headers?.get?.('content-type') || '');
+const isTileContentType = type => /^(?:image\/png|application\/(?:json|x-protobuf|octet-stream))/i.test(type);
+const isStaticContentType = type => /^(?:application\/javascript|text\/(?:javascript|css)|image\/|font\/)/i.test(type);
+const isPublicAssetResponse = (response, path = '') => {
+  if (!isPublic(response)) return false;
+  const type = response.headers?.get?.('content-type') || '';
+  return path.startsWith('/tiles/') ? isTileContentType(type) : isStaticContentType(type);
+};
 const isSafeAssetPath = path => {
   if (path.includes('..')) return false;
   if (/%2e/i.test(path)) return false;
@@ -158,11 +163,13 @@ async function documentResponse(event, request) {
 }
 
 async function assetResponse(event, request) {
+  const path = new URL(request.url).pathname;
+  const validate = res => isPublicAssetResponse(res, path);
   const cache = await caches.open(STATIC_CACHE).catch(() => null);
-  const cached = await readValidCached(cache, request, isPublicAssetResponse);
+  const cached = await readValidCached(cache, request, validate);
   if (cached) return cached;
   const response = await fetch(request);
-  if (cache && isPublicAssetResponse(response)) {
+  if (cache && validate(response)) {
     save(event, cache, request, response);
   }
   return response;
@@ -206,14 +213,13 @@ self.addEventListener('activate', event => {
 });
 
 const isCacheableMethod = request => {
-  if (!CACHE_ENABLED) return false;
-  if (request.method !== 'GET') return false;
-  return !request.headers?.has('authorization');
+  if (!CACHE_ENABLED || request.method !== 'GET') return false;
+  return !request.headers?.has?.('authorization') && !request.headers?.has?.('range');
 };
 const isCacheableOrigin = url => {
   if (url.origin !== self.location.origin) return false;
-  if (url.search) return false;
-  return !url.href.includes('?');
+  if (url.search || url.href.includes('?')) return false;
+  return !/\.pmtiles$/i.test(url.pathname);
 };
 self.addEventListener('fetch', event => {
   const { request } = event;
@@ -224,7 +230,7 @@ self.addEventListener('fetch', event => {
     if (url.pathname === '/' || url.pathname === '/welcome') event.respondWith(documentResponse(event, request));
     return;
   }
-  if (request.destination !== 'document' && immutable.test(url.pathname)) event.respondWith(assetResponse(event, request));
+  if (request.destination !== 'document' && isSafeAssetPath(url.pathname)) event.respondWith(assetResponse(event, request));
 });
 
 self.addEventListener('push', event => {

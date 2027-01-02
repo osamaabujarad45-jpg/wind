@@ -53,13 +53,34 @@ test('public/install.html and install.css provide bilingual AR+EN iPhone Safari 
   assert.match(css, /--paper:#0C0E12/);
 });
 
+async function expectCachedAssets(dispatchFetch, fetchCalls, assetResponse) {
+  for (const [path, type] of [
+    ['vendor/maplibre-6.12.0/maplibre-gl.js', 'application/javascript'],
+    ['vendor/pmtiles-4.5.0/pmtiles.mjs', 'text/javascript'],
+    ['_expo/static/js/web/entry-1234567890abcdef1234567890abcdef.js', 'application/javascript'],
+    ['tiles/fonts/Noto%20Sans%20Regular/65024-65279.pbf', 'application/x-protobuf'],
+    ['tiles/sprites/ofm_f384@2x.png', 'image/png'],
+    ['tiles/style-night-123456789abc.json', 'application/json'],
+  ]) {
+    const url = 'https://wind.example/' + path;
+    const before = fetchCalls.length;
+    assetResponse(url, type);
+    const first = await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
+    assert.equal(first.body, `asset:${url}`);
+    assert.equal(fetchCalls.length, before + 1, `cold fetch for ${url}`);
+    const second = await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
+    assert.equal(second.body, `asset:${url}`);
+    assert.equal(fetchCalls.length, before + 1, `warm hit serves ${url} from cache without network`);
+  }
+}
+
 function createSwTestEnv() {
   const swSource = read('../public/sw.js');
   const listeners = new Map();
   const store = new Map([
     ['wind-static-v0', new Map([['old', 'stale']])],
     ['wind-shell-v0', new Map([['old-shell', 'stale']])],
-    ['wind-static-v3', new Map()],
+    ['wind-static-v4', new Map()],
     ['wind-shell-v3', new Map()],
     ['wind-push-click-v1', new Map([['https://wind.example/__wind_pending_click__', 'kept']])],
   ]);
@@ -117,7 +138,7 @@ test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.j
   await dispatchWait('activate');
   assert.equal(state.claimed, false);
   assert.equal(store.has('wind-static-v0'), false, 'old cache is deleted on activate');
-  assert.equal(store.has('wind-static-v3'), true, 'active static cache is retained');
+  assert.equal(store.has('wind-static-v4'), true, 'active static cache is retained');
 
   for (const req of [
     { method: 'GET', url: 'https://wind.example/track/private', mode: 'navigate', destination: 'document' },
@@ -128,30 +149,23 @@ test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.j
     { method: 'GET', url: 'https://wind.example/sw.js', mode: 'cors', destination: 'script' },
     { method: 'GET', url: 'https://wind.example/api/orders', mode: 'cors', destination: '' },
     { method: 'GET', url: 'https://wind.example/api/me', mode: 'cors', destination: '' },
+    { method: 'GET', url: 'https://wind.example/tiles/manifest.json', mode: 'cors', destination: '' },
+    { method: 'GET', url: 'https://wind.example/tiles/west-bank-1234.pmtiles', mode: 'cors', destination: '' },
+    { method: 'GET', url: 'https://wind.example/tiles/fonts/Noto%20Sans%20Bold/0-255.pbf', headers: new Headers({ Range: 'bytes=0-1' }) },
     { method: 'POST', url: 'https://wind.example/_expo/static/js/web/app.js', mode: 'cors', destination: '' },
     { method: 'GET', url: 'https://other.example/vendor/maplibre-6.12.0/maplibre-gl.js', mode: 'cors', destination: 'script' },
   ]) {
     assert.equal(dispatchFetch(req), null, `must bypass ${req.method} ${req.url}`);
   }
 
-  for (const url of [
-    'https://wind.example/vendor/maplibre-6.12.0/maplibre-gl.js',
-    'https://wind.example/_expo/static/js/web/entry-1234567890abcdef1234567890abcdef.js',
-  ]) {
-    const before = state.fetchCalls.length;
-    state.nextResponse = makeResponse(`asset:${url}`, 'application/javascript');
-    const first = await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
-    assert.equal(first.body, `asset:${url}`);
-    assert.equal(state.fetchCalls.length, before + 1, `cold fetch for ${url}`);
-    const second = await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
-    assert.equal(second.body, `asset:${url}`);
-    assert.equal(state.fetchCalls.length, before + 1, `warm hit serves ${url} from cache without network`);
-  }
+  await expectCachedAssets(dispatchFetch, state.fetchCalls, (url, type) => {
+    state.nextResponse = makeResponse(`asset:${url}`, type);
+  });
 
   state.nextResponse = makeResponse('<!doctype html>404', 'text/html; charset=utf-8');
   const htmlFallbackUrl = 'https://wind.example/_expo/static/js/web/missing-1234567890abcdef1234567890abcdef.js';
   await dispatchFetch({ method: 'GET', url: htmlFallbackUrl, mode: 'cors', destination: 'script' });
-  assert.equal(store.get('wind-static-v3').has(htmlFallbackUrl), false, 'HTML response must never be stored in cache');
+  assert.equal(store.get('wind-static-v4').has(htmlFallbackUrl), false, 'HTML response must never be stored in cache');
   for (const [label, res] of [
     ['opaque', makeResponse('x', 'application/javascript', true, 'opaque', 200)],
     ['non-ok', makeResponse('err', 'application/javascript', false, 'basic', 500)],
@@ -160,7 +174,7 @@ test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.j
     state.nextResponse = res;
     const url = `https://wind.example/_expo/static/reject-${label}-1234567890abcdef1234567890abcdef.js`;
     await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
-    assert.equal(store.get('wind-static-v3').has(url), false, `${label} response must never be stored in cache`);
+    assert.equal(store.get('wind-static-v4').has(url), false, `${label} response must never be stored in cache`);
   }
 
   const deferredEntry = 'https://wind.example/_expo/static/js/web/index-0123456789abcdef0123456789abcdef.js';
@@ -179,10 +193,10 @@ test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.j
     return makeResponse(`script:${req.url}`, 'application/javascript');
   };
   await dispatchWait('install');
-  assert.equal(store.get('wind-static-v3').has(deferredEntry), true, 'deferred index script is pre-cached');
-  assert.equal(store.get('wind-static-v3').has(singleQuotedChunk), true, 'single-quoted async immutable script is pre-cached');
-  assert.equal(store.get('wind-static-v3').has('https://wind.example/_expo/static/js/web/not-hashed.js'), false, 'non-immutable script is skipped');
-  assert.equal(store.get('wind-static-v3').has(crossOrigin), false, 'cross-origin script is skipped');
+  assert.equal(store.get('wind-static-v4').has(deferredEntry), true, 'deferred index script is pre-cached');
+  assert.equal(store.get('wind-static-v4').has(singleQuotedChunk), true, 'single-quoted async immutable script is pre-cached');
+  assert.equal(store.get('wind-static-v4').has('https://wind.example/_expo/static/js/web/not-hashed.js'), false, 'non-immutable script is skipped');
+  assert.equal(store.get('wind-static-v4').has(crossOrigin), false, 'cross-origin script is skipped');
 });
 
 test('public/sw.js preserves push-click cache, rejects Set-Cookie/query/auth responses, and isolates shell cache on sign-out', async () => {
@@ -227,7 +241,7 @@ test('public/sw.js preserves push-click cache, rejects Set-Cookie/query/auth res
   await dispatchWait('message', { source: { id: 'tab-1' }, data: { type: 'wind:session', userId: 101 } });
   await dispatchWait('message', { source: { id: 'tab-1' }, data: { type: 'wind:session', userId: null } });
   assert.equal(store.has('wind-shell-v3'), false, 'sign-out transition clears shell cache');
-  assert.equal(store.has('wind-static-v3'), true, 'sign-out retains immutable public assets cache');
+  assert.equal(store.has('wind-static-v4'), true, 'sign-out retains immutable public assets cache');
   assert.equal(store.has('wind-push-click-v1'), true, 'sign-out preserves push-click cache');
 });
 
@@ -258,7 +272,7 @@ test('public/sw.js evicts legacy Set-Cookie shell entries on cold start/offline 
   assert.equal(store.get('wind-shell-v3').has(welcomeUrl), false, 'cold-start null evicts private welcome shell');
 
   const poisonedAsset = 'https://wind.example/_expo/static/js/web/poison-1234567890abcdef1234567890abcdef.js';
-  store.get('wind-static-v3').set(poisonedAsset, makeResponse('bad()', 'application/javascript', true, 'basic', 200, { 'set-cookie': '' }));
+  store.get('wind-static-v4').set(poisonedAsset, makeResponse('bad()', 'application/javascript', true, 'basic', 200, { 'set-cookie': '' }));
   state.fetchHandler = async () => makeResponse('clean()', 'application/javascript');
   const refreshed = await dispatchFetch({ method: 'GET', url: poisonedAsset, mode: 'cors', destination: 'script' });
   assert.equal(refreshed.body, 'clean()', 'poisoned static asset is deleted and refetched instead of served');

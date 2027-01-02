@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { mergeMapStyle } from '../public/map-style-v1.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
@@ -11,7 +12,16 @@ const script = page.match(/<script type="module">([\s\S]*?)<\/script>/)[1].repla
 const scriptHash = createHash('sha256').update(script).digest('base64');
 assert.equal(page.match(/\bscript-src ([^;]+);/)?.[1], `'self' 'sha256-${scriptHash}'`,
   'the map permits same-origin scripts and only its exact inline module');
-assert.match(script, /map\.setStyle\([^\n]*transition: \{ duration: 0, delay: 0 \}/, 'the provider style must not fade from light under the dark app');
+// The transform runs inside MapLibre, after the style fetch. Options on setStyle alone
+// cannot override a transition in the returned JSON.
+const styleSource = script.slice(script.indexOf('const OWN_LAYERS'), script.indexOf("map.on('styleimagemissing'"));
+const styles = [];
+runInNewContext(styleSource, {
+  STYLE_URL: '/tiles/style-night.json', map: { setStyle: (url, options) => styles.push(options) },
+  mergeMapStyle, M: {}, hiddenPois: new Map(),
+});
+const transformed = styles[0].transformStyle(null, { layers: [], sources: {}, transition: { duration: 300, delay: 50 } });
+assert.deepEqual({ ...transformed.transition }, { duration: 0, delay: 0 }, 'the provider style must not fade from light under the dark app');
 const start = page.indexOf('<script type="module">') + '<script type="module">'.length;
 const parser = page.slice(start, page.indexOf('// The live camera:', start));
 const stop = page.slice(page.indexOf('function stopMarker('), page.indexOf('function noEntry('));

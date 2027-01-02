@@ -1,5 +1,7 @@
 // Live map (SPEC-live-map.md): exact dropoff points with pickup-point visibility, driver heading/accuracy.
 import assert from 'node:assert/strict';
+import { createExpression } from '@maplibre/maplibre-gl-style-spec';
+import { compileStyle, liberty } from '../scripts/build-map-styles.mjs';
 import { mapStyle } from '../scripts/map-style.mjs';
 import { mkdirSync, rmSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
@@ -214,22 +216,11 @@ try {
   // A single point still produces a usable box instead of a zero-size one.
   const [[w, s], [e, n]] = fitBounds([{ latitude: 32, longitude: 35 }]);
   assert.ok(e - w > 0.005 && n - s > 0.005);
-  const evaluateLabel = (expression, properties, scope = {}) => {
-    if (!Array.isArray(expression)) return expression;
-    const [op, ...args] = expression;
-    if (op === 'get') return properties[args[0]];
-    if (op === 'to-string') { const v = evaluateLabel(args[0], properties, scope); return v == null ? '' : String(v); }
-    if (op === 'var') return scope[args[0]];
-    if (op === 'index-of') return String(evaluateLabel(args[1], properties, scope)).indexOf(args[0]);
-    if (op === '>=') return evaluateLabel(args[0], properties, scope) >= args[1];
-    if (op === 'any') return args.some(arg => evaluateLabel(arg, properties, scope));
-    if (op === 'case') {
-      for (let i = 0; i < args.length - 1; i += 2) if (evaluateLabel(args[i], properties, scope)) return evaluateLabel(args[i + 1], properties, scope);
-      return evaluateLabel(args.at(-1), properties, scope);
-    }
-    if (op === 'let') return evaluateLabel(args[2], properties, { ...scope, [args[0]]: evaluateLabel(args[1], properties, scope) });
-    if (op === 'coalesce') return args.map(arg => evaluateLabel(arg, properties, scope)).find(value => value != null);
-    throw new Error(`unsupported map expression operator ${op}`);
+  // Exercise MapLibre itself, including null and type handling for missing tags.
+  const evaluateLabel = (expression, properties) => {
+    const parsed = createExpression(expression, 'layers.place.layout.text-field', { type: 'string', default: '' });
+    assert.equal(parsed.result, 'success');
+    return parsed.value.evaluate({}, { properties });
   };
   const arabicCases = [
     [{ name: 'شارع 60' }, 'شارع 60'], [{ name: 'مطعم KFC' }, 'مطعم KFC'],
@@ -242,8 +233,9 @@ try {
   assert.equal(expectedArabicLetters.length, 36);
   assert.equal([...new Set(expectedArabicLetters)].length, 36);
   assert.ok(expectedArabicLetters.every(letter => JSON.stringify(labelField('ar')).includes(letter)), 'src labelField has every Arabic letter');
-  const htmlArabicLetters = html.includes('const ARABIC_LETTERS = [...charRange(0x621, 26), ...charRange(0x641, 10)]');
-  assert.ok(htmlArabicLetters, 'map.html ARABIC_LETTERS uses the pinned char ranges');
+  const compiledDayAr = compileStyle(liberty, 'day', 'ar', '/tiles/west-bank-ci.pmtiles');
+  const arabic = compiledDayAr.layers.find(layer => layer.id === 'highway-name-major').layout['text-field'];
+  assert.ok(expectedArabicLetters.every(letter => JSON.stringify(arabic).includes(letter)), 'compiled street names recognize every Arabic letter');
   const arabicRegex = /const ARABIC = \/([^/]+)\//.exec(html)?.[1];
   assert.equal(arabicRegex, '[\\u0621-\\u063A\\u0641-\\u064A]');
   const arabicPattern = new RegExp(arabicRegex);
@@ -484,11 +476,11 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   assert.ok(googleWeb.includes('l.remove()'), 'map listeners are removed on unmount');
   assert.ok(googleWeb.includes('setMap(null)'), 'overlays are detached from the map on unmount');
   assert.ok(!googleWeb.includes('GOOGLE_MAPS_SERVER_KEY'), 'the server route key never reaches the web renderer');
-  const baselineCsp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+  const baselineCsp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
   assert.equal(webCspFor(false), baselineCsp, 'a baseline deployment keeps the exact installed CSP');
   const googleCsp = webCspFor(true);
   assert.match(googleCsp, /script-src 'self' https:\/\/maps\.googleapis\.com/);
-  assert.match(googleCsp, /connect-src 'self' https:\/\/tiles\.openfreemap\.org https:\/\/maps\.googleapis\.com/);
+  assert.match(googleCsp, /connect-src 'self' https:\/\/maps\.googleapis\.com/);
   assert.match(googleCsp, /img-src [^;]*https:\/\/\*\.googleapis\.com https:\/\/\*\.gstatic\.com/);
   assert.match(googleCsp, /font-src 'self' data: https:\/\/fonts\.gstatic\.com/);
   assert.ok(googleCsp.includes("frame-ancestors 'none'"), 'Google never weakens the framing guard');
@@ -510,12 +502,12 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   assert.doesNotMatch(page, /maplibreLogo\s*:\s*true|cooperativeGestures\s*:|new ml\.(?:Popup|(?:Logo|Navigation|Geolocate|Globe|Terrain|Fullscreen|Scale)Control)\b/,
     'restore the relevant optional styles in scripts/map-style.mjs before mounting extra MapLibre controls');
   const helpers = page.slice(page.indexOf('// Same helpers'), page.indexOf('// End of helpers.'));
-  const copy = new Function(`${helpers}; return { bearing, ease, fitBounds, glideMs, labelField, metersPerPixelAtCoordinate, onRoad, overviewFrame, routeFramePoints, turn };`)();
+  const copy = new Function(`${helpers}; return { bearing, ease, fitBounds, glideMs, metersPerPixelAtCoordinate, onRoad, overviewFrame, routeFramePoints, turn };`)();
   assert.deepEqual(copy.onRoad({ latitude: 32.0002, longitude: 35.215 }, way), onRoad({ latitude: 32.0002, longitude: 35.215 }, way), 'map.html and map-math agree on road projection');
   assert.deepEqual(copy.onRoad({ latitude: 32.0005, longitude: 35.215 }, way), onRoad({ latitude: 32.0005, longitude: 35.215 }, way), 'map.html and map-math agree on wrong-turn threshold');
-  assert.ok(page.includes("map.addLayer({ id: 'stop-guard', type: 'symbol'") && page.includes("map.getSource('stop-guard')?.setData("), 'stop markers reserve collision space over base place labels');
+  assert.ok(page.includes("add({ id: 'stop-guard', type: 'symbol'") && page.includes("map.getSource('stop-guard')?.setData("), 'stop markers reserve collision space over base place labels');
   // Maps Item 2: raw first-party cold-map weight ceiling (map.html + vendored MapLibre + RTL text plugin <= 1.45 MB uncompressed).
-  const coldRawBytes = ['../public/map.html', '../public/vendor/mapbox-gl-rtl-text.js', `../public${style.href}`,
+  const coldRawBytes = ['../public/map.html', '../public/map-style-v1.mjs', '../public/vendor/pmtiles-4.5.0/pmtiles.mjs', '../public/vendor/mapbox-gl-rtl-text.js', `../public${style.href}`,
     ...['maplibre-gl.mjs', 'maplibre-gl-shared.mjs', 'maplibre-gl-worker.mjs'].map(f => `../public/vendor/maplibre-${version}/${f}`)]
     .reduce((sum, relPath) => sum + readFileSync(new URL(relPath, import.meta.url)).byteLength, 0);
   assert.ok(coldRawBytes <= 1_450_000, `Cold map raw assets (${coldRawBytes} B) exceeded 1,450,000 B budget`);
@@ -562,7 +554,10 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   assert.deepEqual(copy.ease(a, b, 0.3), ease(a, b, 0.3));
   assert.deepEqual(copy.ease(a, b, 3), ease(a, b, 3));
   for (const points of [[a, b], [a]]) assert.deepEqual(copy.fitBounds(points), fitBounds(points));
-  for (const language of ['ar', 'en']) assert.deepEqual(copy.labelField(language), labelField(language));
+  for (const language of ['ar', 'en']) {
+    const compiled = compileStyle(liberty, 'day', language, '/tiles/west-bank-ci.pmtiles');
+    assert.deepEqual(compiled.layers.find(layer => layer.id === 'label_city').layout['text-field'], labelField(language));
+  }
   for (const gap of [0, 200, 3_000, 9_000]) assert.equal(copy.glideMs(gap), glideMs(gap));
   for (const [x, y, t] of [[350, 10, 0.5], [10, 350, 0.25], [90, 270, 1]]) assert.equal(copy.turn(x, y, t), turn(x, y, t));
   // Camera frame: live = driver, next stop and the road to it; otherwise both pins and the whole road.

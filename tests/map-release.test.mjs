@@ -254,5 +254,11 @@ try {
   await assert.rejects(verifyMapRelease(glyphDir), /Bad map asset: fonts\/Noto Sans Regular\/0-255\.pbf/);
 } finally { rmSync(temp, { recursive: true, force: true }); }
 
-// Slice 3B/infra re-enables install-release.sh and Caddyfile assertions once infra/vm-israel is ported.
-console.log('Pinned input, polygon margin, disk, OpenMapTiles layers, PMTiles bounds, sprite/glyph, and production map refusal passed');
+const install = readFileSync('infra/vm-israel/install-release.sh', 'utf8');
+const verify = install.indexOf('as_wind /opt/node/bin/node "$REL/server/map-release.ts"');
+const publish = install.indexOf('done < "$WORK/map-files"');
+assert.ok(verify > 0 && verify < publish && publish < install.indexOf('point "$REL"'));
+assert.ok(install.includes('cmp -s -- "$src" "$dst"'));
+const caddy = readFileSync('infra/vm-israel/Caddyfile', 'utf8');
+assert.ok(caddy.includes('handle /tiles/manifest.json') && caddy.includes('root * /srv/wind-tiles'));
+console.log('Pinned input, polygon margin, disk, OpenMapTiles layers, PMTiles bounds, sprite/glyph, production map refusal and deployment order passed');

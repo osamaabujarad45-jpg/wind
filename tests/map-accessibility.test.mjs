@@ -91,8 +91,10 @@ for (const language of ['ar', 'en']) {
   };
   const start = mk(), end = mk(), state = { pickup: { latitude: 31.5 }, dropoff: { latitude: 31.5 }, eta: '8', insets: { top: 40, bottom: 0, left, right } };
   let x = left + 140, y = 272;
+  const railLeft = language === 'ar' ? left + 12 : 620 - right - 60;
+  const rail = { getBoundingClientRect: () => ({ left: railLeft, right: railLeft + 48, top: 282, bottom: 378, width: 48, height: 96 }) };
   const placeStops = runInNewContext(`${layout}; layLabels`, {
-    startMarker: start, endMarker: end, state, rail: { offsetHeight: 96 }, validPoint: Boolean,
+    startMarker: start, endMarker: end, state, rail, validPoint: Boolean,
     mapEl: { clientWidth: 620, clientHeight: 390 }, config: { language },
     map: { project: () => ({ x, y }) },
   });

@@ -6,6 +6,8 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { initializeSqlite } from './db/sqlite-schema.ts';
 import { postgresSchemaVersion } from './db/postgres-schema.ts';
 import { resolveDbMode, runtimePersistence } from './db/runtime.ts';
+import { mapTiles } from './http/map-tiles.ts';
+import { acceptsEncoding, compressed } from './http/content-encoding.ts';
 import { databaseUnavailable } from './http/database-errors.ts';
 import { preloadLink, webChunksIn, type WebChunks } from './domain/web-preload.ts';
 import { customerStatistics, driverStatistics } from './domain/statistics.ts';
@@ -114,7 +116,7 @@ import { createHash, createHmac, createPrivateKey, createPublicKey, generateKeyP
 import { accessSync, closeSync, constants, createReadStream, existsSync, fstatSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { brotliCompress, gzip } from 'node:zlib';
+import { gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import {
   activeStatuses, city, pickupPayCents as pickupPayFor, commissionOn, crowKm, distanceKm, exceptionReasons, finishedStatuses, pickupRefusal, pickupRefusalDetails, defaultSettings, fractionSettings, invalidSetting, isCity, isServiceCity, nextStatus, normalizeEmail, normalizePhone,
@@ -181,6 +183,7 @@ const webContentTypes: Record<string, string> = {
   '.ttf': 'font/ttf', '.txt': 'text/plain; charset=utf-8', '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.webp': 'image/webp', '.woff': 'font/woff', '.woff2': 'font/woff2',
 };
+const serveTiles = await mapTiles({ webRoot, production });
 
 // Both map URLs and encodings must serve the exact bytes used for the validator.
 let mapCache: { revision: string; bytes: Buffer; etag: string } | undefined;
@@ -203,15 +206,22 @@ let webChunks: WebChunks | undefined;
 // The same HTTPS origin hosts the optional iPhone web app. API paths and legal pages stay authoritative here;
 // every other extension-free path falls back to Expo Router's single-page entry point.
 function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http').ServerResponse) {
-  if (!webRoot || pathname.startsWith('/api/')) return false;
+  if (pathname.startsWith('/api/')) return false;
   let requested: string;
   try { requested = decodeURIComponent(pathname === '/' ? '/index.html' : pathname); }
   catch { return false; }
   if (requested.includes('\0')) return false;
+  if (requested.startsWith('/tiles/')) {
+    serveTiles(requested.slice(7), req, res);
+    return true;
+  }
+  if (!webRoot) return false;
   const versionedMap = requested === '/map/v1/map.html';
   const candidate = resolve(webRoot, versionedMap ? './map.html' : `.${requested}`);
   const outside = relative(webRoot, candidate);
   if (outside.startsWith('..') || isAbsolute(outside)) return false;
+  // Encoded separators and normalized paths cannot bypass the map allowlist.
+  if (outside.split(/[\\/]/)[0] === 'tiles') return false;
   const webFile = (file: string) => {
     try {
       if (file === resolve(webRoot, 'map.html')) return mapPage(file);
@@ -267,53 +277,25 @@ function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http
   return true;
 }
 
-// Same-origin app; OpenFreeMap serves the map style, tiles, glyphs and sprites. React Native Web injects <style> tags.
+// Same-origin app serves the map style, PMTiles, glyphs and sprites. React Native Web injects <style> tags.
 // The Google web renderer (T12) widens these rules only when a restricted browser key is configured for the
 // deployment — a baseline deployment never opens its CSP to Google at all.
 export const webCspFor = (googleBrowserKey: boolean) => [
   "default-src 'self'",
   googleBrowserKey ? "script-src 'self' https://maps.googleapis.com" : "script-src 'self'",
   "style-src 'self' 'unsafe-inline'" + (googleBrowserKey ? ' https://fonts.googleapis.com https://maps.googleapis.com' : ''),
-  "img-src 'self' data: blob: https://tiles.openfreemap.org" + (googleBrowserKey ? ' https://*.googleapis.com https://*.gstatic.com *.google.com *.googleusercontent.com' : ''),
+  "img-src 'self' data: blob:" + (googleBrowserKey ? ' https://*.googleapis.com https://*.gstatic.com *.google.com *.googleusercontent.com' : ''),
   "font-src 'self' data:" + (googleBrowserKey ? ' https://fonts.gstatic.com' : ''),
-  "connect-src 'self' https://tiles.openfreemap.org" + (googleBrowserKey ? ' https://maps.googleapis.com' : ''),
+  "connect-src 'self'" + (googleBrowserKey ? ' https://maps.googleapis.com' : ''),
   "worker-src 'self' blob:", "manifest-src 'self'",
   "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'"].join('; ');
 const webCsp = webCspFor(!!process.env.EXPO_PUBLIC_GOOGLE_MAPS_BROWSER_KEY);
 const compressible = (type: string) => /^(text\/|application\/(javascript|json|manifest\+json)|image\/svg\+xml|font\/ttf)/.test(type);
-// A client can name an encoding to refuse it. An explicit choice takes precedence over "*".
-function acceptsEncoding(header: string | undefined, encoding: 'br' | 'gzip') {
-  if (!header) return false;
-  let wildcard = false;
-  for (const entry of header.toLowerCase().split(',')) {
-    const [name, ...params] = entry.split(';').map(part => part.trim());
-    if (name !== encoding && name !== '*') continue;
-    const quality = params.length === 1 && /^q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.exec(params[0]);
-    const allowed = !params.length || (!!quality && Number(quality[1]) > 0);
-    if (name === encoding) return allowed;
-    wildcard = allowed;
-  }
-  return wildcard;
-}
-// The web build never changes while this process runs: compress each file once at maximum quality, off the event loop,
-// instead of per request (quality 11 on the 2.7 MB bundle took ~3.5 s of TTFB). ponytail: ~1 MB of memory for the whole build.
-const brotliCache = new Map<string, Promise<Buffer>>();
-const compressed = (file: string, revision: string | number = statSync(file).mtimeMs, bytes?: Buffer) => {
-  // Keyed by mtime as well: an edited file must not be served from the body cached for the previous one.
-  const key = `${file}:${revision}`;
-  let body = brotliCache.get(key);
-  if (!body) {
-    body = promisify(brotliCompress)(bytes ?? readFileSync(file));
-    body.catch(() => brotliCache.delete(key));
-    brotliCache.set(key, body);
-    if (brotliCache.size > 64) brotliCache.delete(brotliCache.keys().next().value!);
-  }
-  return body;
-};
 if (webRoot && production) setImmediate(() => { // warm so the first visitor after a deploy does not pay either
   try {
     for (const name of readdirSync(webRoot, { recursive: true }) as string[]) {
       const file = resolve(webRoot, name);
+      if (name.split(/[\\/]/)[0] === 'tiles') continue;
       if (file === resolve(webRoot, 'map.html')) continue; // compressed lazily under its content ETag
       if (statSync(file).isFile() && compressible(webContentTypes[extname(file).toLowerCase()] ?? '')) void compressed(file).catch(() => {});
     }
@@ -6902,7 +6884,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(page);
       return;
     }
-    if (req.method === 'GET' && serveWeb(url.pathname, req, res)) return;
+    if ((req.method === 'GET' || (req.method === 'HEAD' && url.pathname.startsWith('/tiles/'))) && serveWeb(url.pathname, req, res)) return;
     if (req.method === 'GET' && await aerialTiles.handle(url.pathname, req, res)) return;
     const match = routes.map(([method, pattern, handler, isPublic]) => ({ method, m: pattern.exec(url.pathname), handler, isPublic }))
       .find(r => r.method === req.method && r.m) ?? fail(404, 'not_found');

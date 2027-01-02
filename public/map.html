@@ -2,15 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-BkjqHc+z5nUCGZCGIH+b2RIS7fm3h8mv1rKZQlKZMgs='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-CfULEVusG3UBljN2LmXfcyiFRJ0gJDSBRMLb3P9zQLY='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-29f10b0e990a.css">
 <link rel="modulepreload" href="/vendor/maplibre-6.12.0/maplibre-gl.mjs">
 <link rel="modulepreload" href="/vendor/maplibre-6.12.0/maplibre-gl-shared.mjs">
 <link rel="modulepreload" href="/vendor/maplibre-6.12.0/maplibre-gl-worker.mjs">
-<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
 <link rel="preload" href="/vendor/mapbox-gl-rtl-text.js" as="fetch" crossorigin>
 <style>
 @font-face { font-family: "Wind Sans"; font-weight: 600; font-display: swap; src: url("/vendor/wind-sans-v1/WindSans-SemiBold.woff2") format("woff2"); }
@@ -91,8 +90,10 @@ const C = Object.fromEntries(Object.entries(defaultColors).map(([key, fallback])
   typeof incomingColors[key] === 'string' && incomingColors[key].length === 7 && /^#[0-9a-f]{6}$/i.test(incomingColors[key]) ? incomingColors[key] : fallback]));
 const NIGHT = config.theme === 'night';
 const THEMES = {
-  night: { land: '#111419', block: '#1D2129', blockLine: '#16191F', resid: '#161A21', park: '#13261E', water: '#112538', road: '#2A2F38', minor: '#22262E', major: '#3F4652', casing: '#0C0E12', majorCasing: '#0C0E12', label: '#B4BAC6', city: '#F4F6FA', route: '#F4F6FA', routeCasing: '#0C0E12', approach: '#F4F6FA', ring: '#F4F6FA', markFill: '#0C0E12', control: '#F4F6FA', building: '#1D2129', buildingLow: '#181C23', buildingHigh: '#323844', buildingOpacity: 0.68 },
-  day: { land: '#E9EAED', block: '#DCDFE5', blockLine: '#CFD3DC', resid: '#E2E4E9', park: '#D3E7D2', water: '#AFCDE3', road: '#FFFFFF', minor: '#FFFFFF', major: '#FFFFFF', casing: '#C8CCD4', majorCasing: '#A3A8B3', label: '#4A505C', city: '#111318', route: C.forest, routeCasing: '#FFFFFF', approach: C.forest, ring: C.forest, markFill: '#FFFFFF', control: C.forest, building: '#E2E4E9', buildingLow: '#F5F6F8', buildingHigh: '#C6CBD4', buildingOpacity: 0.72 },
+  night: { land: '#111419', route: '#F4F6FA', routeCasing: '#0C0E12', ring: '#F4F6FA', markFill: '#0C0E12',
+    building: '#1D2129', buildingLow: '#181C23', buildingHigh: '#323844', buildingOpacity: 0.68 },
+  day: { land: '#E9EAED', route: C.forest, routeCasing: '#FFFFFF', ring: C.forest, markFill: '#FFFFFF',
+    building: '#E2E4E9', buildingLow: '#F5F6F8', buildingHigh: '#C6CBD4', buildingOpacity: 0.72 },
 };
 let night = NIGHT;
 const M = { ...THEMES[night ? 'night' : 'day'] };
@@ -103,8 +104,9 @@ if (config.still) document.documentElement.classList.add('still');
 // The live camera:
 const FOLLOW_ZOOM = 16;
 const validPoint = p => !!p && Number.isFinite(p.latitude) && Number.isFinite(p.longitude) && Math.abs(p.latitude) <= 90 && Math.abs(p.longitude) <= 180;
-const validLine = line => Array.isArray(line) && line.length >= 2 && line.every(p => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90) ? line : null;
 // Same helpers as src/map-math.ts
+const validLine = (line, min = 2) => Array.isArray(line) && line.length >= min && line.every(p =>
+  Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90) ? line : null;
 const rad = d => d * Math.PI / 180;
 const MERCATOR_LATITUDE_LIMIT = 85.05112878;
 function metersPerPixelAtCoordinate(latitude, zoom, density = 1) {
@@ -117,15 +119,12 @@ function metersPerPixelAtCoordinate(latitude, zoom, density = 1) {
 function overviewFrame(previous, key, driver, stop) {
   if (!previous || previous.key !== key) return { key, driver };
   const origin = previous.driver;
-  const scale = Math.cos(stop.latitude * Math.PI / 180);
-  const dx = (origin.longitude - stop.longitude) * scale;
-  const dy = origin.latitude - stop.latitude;
-  const x = (driver.longitude - stop.longitude) * scale;
-  const y = driver.latitude - stop.latitude;
+  const scale = Math.cos(rad(stop.latitude));
+  const distance = point => Math.hypot((point.longitude - stop.longitude) * scale, point.latitude - stop.latitude);
   const [[west, south], [east, north]] = fitBounds([origin, stop]);
   const inside = driver.longitude >= west && driver.longitude <= east && driver.latitude >= south && driver.latitude <= north;
-  const muchCloser = Math.hypot(dx, dy) > 0.001 && Math.hypot(x, y) < Math.hypot(dx, dy) / 2;
-  return inside && !muchCloser ? previous : { key, driver };
+  const start = distance(origin);
+  return inside && !(start > 0.001 && distance(driver) < start / 2) ? previous : { key, driver };
 }
 function bearing(a, b) {
   const y = Math.sin(rad(b.longitude - a.longitude)) * Math.cos(rad(b.latitude));
@@ -154,52 +153,59 @@ function turn(a, b, t) {
 function routeFramePoints({ pickup, dropoff, driver, focus, road, approach }) {
   const stops = focus === 'pickup' ? [pickup] : focus === 'dropoff' ? [dropoff] : [pickup, dropoff];
   const line = driver ? approach : road;
-  const safeLine = Array.isArray(line) && line.length > 0 && line.every(p => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90) ? line : [];
+  const safeLine = validLine(line, 1) ?? [];
   return [
     ...(driver ? [driver, ...stops] : [pickup, dropoff]),
     ...safeLine.map(([longitude, latitude]) => ({ latitude, longitude })),
   ];
 }
-const charRange = (a, n) => Array.from({ length: n }, (_, i) => String.fromCharCode(a + i));
-const HEBREW_LETTERS = charRange(0x5d0, 27);
-const ARABIC_LETTERS = [...charRange(0x621, 26), ...charRange(0x641, 10)];
-const hasLetter = letters => ['any', ...letters.map(l => ['>=', ['index-of', l, ['var', 'n']], 0])];
-const localName = ['let', 'n', ['to-string', ['get', 'name']],
-  ['case', hasLetter(HEBREW_LETTERS), '', ['var', 'n']]];
-const arabicName = ['let', 'n', ['to-string', ['get', 'name']],
-  ['case', hasLetter(HEBREW_LETTERS), '', hasLetter(ARABIC_LETTERS), ['var', 'n'], '']];
-const labelField = language => language === 'ar'
-  ? ['coalesce', ['get', 'name:ar'], arabicName]
-  : ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], localName];
 function onRoad(p, line, metres = 40) {
   if (!line?.length) return { latitude: p.latitude, longitude: p.longitude };
+  if (line.length === 1) line = [line[0], line[0]];
   const kx = 111320 * Math.cos(rad(p.latitude)), ky = 110540;
-  if (line.length === 1) {
-    return Math.hypot((line[0][0] - p.longitude) * kx, (line[0][1] - p.latitude) * ky) <= metres
-      ? { latitude: line[0][1], longitude: line[0][0] } : { latitude: p.latitude, longitude: p.longitude };
-  }
-  let best = Infinity, longitude = p.longitude, latitude = p.latitude;
+  let best = Infinity, latitude = p.latitude, longitude = p.longitude;
   for (let i = 1; i < line.length; i++) {
-    const ax = (line[i - 1][0] - p.longitude) * kx, ay = (line[i - 1][1] - p.latitude) * ky;
-    const dx = (line[i][0] - line[i - 1][0]) * kx, dy = (line[i][1] - line[i - 1][1]) * ky;
+    const [x, y] = line[i], [x0, y0] = line[i - 1];
+    const ax = (x0 - p.longitude) * kx, ay = (y0 - p.latitude) * ky;
+    const dx = (x - x0) * kx, dy = (y - y0) * ky;
     const t = dx || dy ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy))) : 0;
     const d = Math.hypot(ax + t * dx, ay + t * dy);
-    if (d < best) { best = d; longitude = line[i - 1][0] + t * (line[i][0] - line[i - 1][0]); latitude = line[i - 1][1] + t * (line[i][1] - line[i - 1][1]); }
+    if (d <= metres && d < best) {
+      best = d;
+      longitude = x0 + t * (x - x0);
+      latitude = y0 + t * (y - y0);
+    }
   }
-  return best <= metres ? { latitude, longitude } : { latitude: p.latitude, longitude: p.longitude };
+  return { latitude, longitude };
 }
 // End of helpers.
 let failed = false;
 const fail = () => { if (!failed) { failed = true; send({ type: 'failed' }); } };
 const readyTimeout = Number.isSafeInteger(config.readyMs) && config.readyMs >= 5000 && config.readyMs <= 30000 ? config.readyMs : 20000;
 let timer = setTimeout(fail, readyTimeout);
-let ml;
-try { ml = await import('/vendor/maplibre-6.12.0/maplibre-gl.mjs'); }
-catch { clearTimeout(timer); fail(); await new Promise(() => {}); }
+let ml, tileManifest, mergeMapStyle;
+try {
+  const [lib, { Protocol }, styles, manifest] = await Promise.all([
+    import('/vendor/maplibre-6.12.0/maplibre-gl.mjs'),
+    import('/vendor/pmtiles-4.5.0/pmtiles.mjs'),
+    import('/map-style-v1.mjs'),
+    fetch('/tiles/manifest.json', { cache: 'no-store' }).then(r => r.json()),
+  ]);
+  ml = lib;
+  mergeMapStyle = styles.mergeMapStyle;
+  tileManifest = manifest;
+  if (!manifest.dayStyle || !manifest.nightStyle) throw new Error('Missing map styles');
+  ml.addProtocol('pmtiles', new Protocol().tile);
+} catch (error) {
+  clearTimeout(timer);
+  fail();
+  throw error;
+}
 ml.setRTLTextPlugin('/vendor/mapbox-gl-rtl-text.js', true).catch(() => undefined);
 const safeInset = n => Number.isFinite(n) && n >= 0 ? n : 0;
 const cleanInsets = v => Object.fromEntries(['top', 'bottom', 'left', 'right'].map(k => [k, safeInset(v?.[k])]));
-const state = { mode: config.mode ?? 'route', pinKind: config.pinKind === 'pickup' ? 'pickup' : 'dropoff', pickup: config.pickup ?? null, dropoff: config.dropoff ?? null, center: config.center ?? null,
+const state = { mode: config.mode ?? 'route', pinKind: config.pinKind === 'pickup' ? 'pickup' : 'dropoff',
+  pickup: config.pickup ?? null, dropoff: config.dropoff ?? null, center: config.center ?? null,
   driver: config.driver ?? null, road: null, approach: null, closed: [], focus: undefined, user: config.user ?? null,
   insets: cleanInsets(config.insets), labels: null, eta: null, tilt: !!config.tilt, tiltHidden: !!config.tiltHidden, aerial: !!config.aerial };
 const pinning = () => state.mode === 'pin';
@@ -223,11 +229,11 @@ const sizeStopLabels = () => {
 const fitPadding = () => {
   const side = sidePadding(hasStopLabel()), above = labelTop(), below = above ? 24 : 0;
   const room = mapEl.clientHeight - state.insets.top - state.insets.bottom - above - below;
-  const vertical = room <= 0 ? 0 : above && room > 0 ? Math.min(padding, Math.max(16, (room - 160) / 2)) : padding;
+  const vertical = room <= 0 ? 0 : above ? Math.min(padding, Math.max(16, (room - 160) / 2)) : padding;
   return { top: state.insets.top + vertical + above, bottom: state.insets.bottom + vertical + below,
     left: side + (state.insets.left ?? 0), right: side + (state.insets.right ?? 0) };
 };
-const freePadding = () => ({ top: state.insets.top, bottom: state.insets.bottom, left: state.insets.left ?? 0, right: state.insets.right ?? 0 });
+const freePadding = () => ({ ...state.insets });
 const insetCss = () => {
   sizeStopLabels();
   for (const k of ['top', 'bottom', 'left', 'right']) document.documentElement.style.setProperty(`--inset-${k}`, `${state.insets[k] ?? 0}px`);
@@ -241,7 +247,8 @@ const pinAt = (p, ease = false) => {
 };
 insetCss();
 pinAt(freePadding());
-const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
+const styleFor = dark => tileManifest[(dark ? 'nightStyle' : 'dayStyle') + (config.language === 'ar' ? '' : 'En')];
+const STYLE_URL = styleFor(night);
 const map = new ml.Map({
   container: 'map',
   ...(free() ? { center: [state.center.longitude, state.center.latitude], zoom: config.zoom ?? 16 } : { bounds: fitBounds(firstPoints), fitBoundsOptions: { padding: fitPadding(), maxZoom: 15 } }),
@@ -251,7 +258,14 @@ const map = new ml.Map({
   pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
   fadeDuration: 150,
 });
-map.setStyle(STYLE_URL, { transformStyle: (_, next) => ({ ...next, transition: { duration: 0, delay: 0 } }) });
+const OWN_LAYERS = new Set(['road', 'road-casing', 'approach', 'approach-casing', 'accuracy', 'user-accuracy', 'cars', 'stop-guard', 'wind-aerial']);
+const aboveAerial = layer => layer.type === 'symbol' || (layer.type === 'line' && /^(road|tunnel|bridge)[-_]/.test(layer.id));
+function transformStyle(previous, next) {
+  return mergeMapStyle(previous, next, {
+    origin: globalThis.location?.origin ?? '', own: OWN_LAYERS, aboveAerial, hiddenPois, colors: M,
+  });
+}
+map.setStyle(STYLE_URL, { transformStyle });
 map.on('styleimagemissing', event => {
   if (map.hasImage(event.id)) return;
   map.addImage(event.id, { width: 1, height: 1, data: new Uint8Array(4) });
@@ -329,7 +343,7 @@ const retryTiles = () => {
   for (const [sourceId, tiles] of bySource) map.refreshTiles(sourceId, tiles);
 };
 map.on('error', e => {
-  if (e.sourceId === 'wind-aerial') { window.windAerialError?.(); return; }
+  if (e.sourceId === 'wind-aerial') { aerialTileError(); return; }
   const c = e.tile?.tileID?.canonical;
   if (!c) return;
   tileFrame = null; window.windTileFailed = true;
@@ -346,7 +360,7 @@ const announceReady = () => {
   closeCredits();
 };
 map.on('sourcedata', e => {
-  if (e.sourceId === 'wind-aerial') { if (e.tile?.state === 'loaded') window.windAerialLoaded?.(); return; }
+  if (e.sourceId === 'wind-aerial') { if (e.tile?.state === 'loaded') aerialTileLoaded(); return; }
   if (e.source?.type !== 'vector' || !e.coord) return;
   if (e.tile?.state === 'loaded') {
     baseTileLoaded = true; tileFrame = null;
@@ -357,7 +371,17 @@ map.on('sourcedata', e => {
 });
 map.once('load', () => { mapLoaded = true; announceReady(); });
 let gesture = false, padLater = false, padEasing = false;
-const padTo = p => { if (still() || !announcedReady) { padEasing = false; map.setPadding(p); pinAt(p); } else { padEasing = true; map.easeTo({ padding: p, duration: 240, easing: t => 1 - Math.pow(1 - t, 3) }); pinAt(p, true); } };
+const padTo = p => {
+  if (still() || !announcedReady) {
+    padEasing = false;
+    map.setPadding(p);
+    pinAt(p);
+  } else {
+    padEasing = true;
+    map.easeTo({ padding: p, duration: 240, easing: t => 1 - Math.pow(1 - t, 3) });
+    pinAt(p, true);
+  }
+};
 const samePad = (a, b) => ['top', 'bottom', 'left', 'right'].every(k => Math.abs((a[k] ?? 0) - (b[k] ?? 0)) < 0.5);
 map.on('movestart', e => { if (!e.originalEvent) return; gesture = true; const now = map.getPadding(); if (!samePad(now, pinPad)) pinAt(now); });
 const settlePad = () => {
@@ -405,7 +429,9 @@ window.wind = update => {
       applyAerial();
     }
     if (refit_ && free()) {
-      if ((pinning() && !pinDragged && state.center) || update.center) { padLater = padEasing = false; map.setPadding(freePadding()); pinAt(freePadding()); if (pinning() && !pinDragged && state.center) centerPin(state.center); }
+      if ((pinning() && !pinDragged && state.center) || update.center) { padLater = padEasing = false; map.setPadding(freePadding()); pinAt(freePadding());
+        if (pinning() && !pinDragged && state.center) centerPin(state.center);
+      }
       else if (held()) padLater = true;
       else padTo(freePadding());
     }
@@ -432,11 +458,6 @@ const fade = () => {
   if (marker) marker.getElement().style.opacity = state.stale ? '0.45' : '';
   if (!ready || free()) return;
   if (map.getLayer('accuracy')) map.setPaintProperty('accuracy', 'circle-opacity', state.stale ? 0.05 : 0.12);
-  const approach = map.getSource('approach');
-  if (approach && state.approach) {
-    const safe = validLine(state.approach);
-    approach.setData(state.stale || !safe ? empty : { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: safe } });
-  }
 };
 function stopMarker(color, square) {
   const el = document.createElement('div');
@@ -444,7 +465,8 @@ function stopMarker(color, square) {
   el.style.cssText = 'width:22px;height:22px;z-index:2';
   el.innerHTML = square
     ? `<svg width="34" height="42" viewBox="0 0 34 42" style="position:absolute;left:-6px;bottom:9px;filter:drop-shadow(0 2px 3px rgba(17,19,24,.35))" aria-hidden="true"><path fill="${color}" stroke="${M.markFill}" stroke-width="2.5" d="M17 2C8.7 2 2 8.5 2 16.6 2 27.4 17 40 17 40s15-12.6 15-23.4C32 8.5 25.3 2 17 2z"/><circle cx="17" cy="16.5" r="5.5" fill="${M.markFill}"/></svg><div class="stop-label" hidden></div>`
-    : `<div style="width:22px;height:22px;box-sizing:border-box;border-radius:11px;background:${M.markFill};border:6px solid ${color};box-shadow:0 0 0 2.5px ${M.markFill},0 2px 6px rgba(17,19,24,.4)"></div><div class="stop-label" hidden></div>`;
+    : `<div style="width:22px;height:22px;box-sizing:border-box;border-radius:11px;background:${M.markFill};border:6px solid ${color};
+        box-shadow:0 0 0 2.5px ${M.markFill},0 2px 6px rgba(17,19,24,.4)"></div><div class="stop-label" hidden></div>`;
   return el;
 }
 function noEntry() {
@@ -490,7 +512,7 @@ const recenter = document.getElementById('recenter');
 recenter.setAttribute('aria-label', config.recenter ?? 'Recenter');
 const rail = document.getElementById('rail');
 if (config.language === 'ar' && rail) { rail.style.right = 'auto'; rail.style.left = 'calc(var(--inset-left) + 12px)'; }
-recenter.style.color = M.control;
+recenter.style.color = M.route;
 function drawPin() {
   const kind = state.pinKind === 'pickup' ? 'pickup' : 'dropoff';
   pinEl.dataset.pinKind = kind;
@@ -499,51 +521,11 @@ function drawPin() {
     : `<svg viewBox="0 0 26 26" aria-hidden="true"><path fill="${M.ring}" stroke="${M.markFill}" stroke-width="1.3" d="M13 1.2c-5 0-9 3.9-9 8.7 0 6.3 9 15 9 15s9-8.7 9-15c0-4.8-4-8.7-9-8.7z"/><circle cx="13" cy="9.9" r="3.4" fill="${M.markFill}"/></svg>`;
 }
 drawPin();
-const stylePaint = new Map(), hiddenAtNight = new Map();
-const OWN_LAYERS = new Set(['road', 'road-casing', 'approach', 'approach-casing', 'accuracy', 'user-accuracy', 'cars', 'stop-guard', 'wind-aerial']);
-let buildingLayers = [], labelsDone = false;
-function restyle() {
-  buildingLayers = [];
-  const set = (id, property, value) => { try { map.setPaintProperty(id, property, value); } catch {} };
-  for (const [key, value] of stylePaint) { const cut = key.indexOf('\n'); set(key.slice(0, cut), key.slice(cut + 1), value); }
-  for (const [id, shown] of hiddenAtNight) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', shown);
-  hiddenAtNight.clear();
-  const paint = (id, property, value) => {
-    const key = `${id}\n${property}`;
-    if (!stylePaint.has(key)) { try { stylePaint.set(key, map.getPaintProperty(id, property)); } catch { return; } }
-    set(id, property, value);
-  };
-  const ink = (id, c, w) => { paint(id, 'text-color', c); paint(id, 'text-halo-color', M.land); if (w) { paint(id, 'text-halo-width', w); paint(id, 'text-halo-blur', 0); } };
-  for (const layer of map.getStyle().layers) {
-    const { id, type } = layer;
-    if (OWN_LAYERS.has(id)) continue;
-    if (!labelsDone && type === 'symbol' && id.startsWith('poi')) { try { map.setLayoutProperty(id, 'icon-image', null); } catch {} }
-    if (!labelsDone && type === 'symbol' && JSON.stringify(layer.layout?.['text-field'] ?? '').includes('name'))
-      map.setLayoutProperty(id, 'text-field', labelField(config.language));
-    if (type === 'fill-extrusion' && (/building/i.test(id) || layer['source-layer'] === 'building')) buildingLayers.push(id);
-    if (type === 'fill-extrusion' || id.includes('shield') || id === 'boundary_3' || id === 'park_outline' || id === 'natural_earth') { map.setLayoutProperty(id, 'visibility', 'none'); continue; }
-    if (type === 'background') paint(id, 'background-color', M.land);
-    else if (type === 'fill' && id.startsWith('building')) { paint(id, 'fill-color', M.block); paint(id, 'fill-outline-color', M.blockLine); }
-    else if (type === 'fill' && /residential|landuse_(school|hospital|cemetery)/.test(id)) paint(id, 'fill-color', M.resid);
-    else if (type === 'fill' && /park|wood|grass|landcover/.test(id)) { paint(id, 'fill-color', M.park); if (id === 'park') paint(id, 'fill-outline-color', M.park); }
-    else if (type === 'fill' && /water/.test(id)) paint(id, 'fill-color', M.water);
-    else if (type === 'line' && /^(road|tunnel|bridge)_/.test(id)) {
-      const main = /motorway|trunk|primary/.test(id) && !/link/.test(id), small = /minor|street|service|path/.test(id), casing = /casing/.test(id);
-      paint(id, 'line-color', casing ? main ? M.majorCasing : M.casing : main ? M.major : small ? M.minor : M.road);
-    } else if (type === 'line' && /waterway/.test(id)) paint(id, 'line-color', M.water);
-    else if (type === 'line' && id.startsWith('boundary')) { paint(id, 'line-color', M.majorCasing); paint(id, 'line-width', 1); }
-    else if (type === 'symbol' && id.startsWith('poi')) ink(id, M.label);
-    else if (type === 'symbol' && id.startsWith('highway-name')) ink(id, M.label);
-    else if (type === 'symbol' && /^label_(city|town)/.test(id)) ink(id, M.city, 1.6);
-    else if (type === 'symbol' && id.startsWith('label')) ink(id, M.label, 1.4);
-    else if (type === 'symbol' && night) ink(id, M.label);
-    else if (night && type === 'fill') {
-      if (layer.paint?.['fill-pattern']) { hiddenAtNight.set(id, map.getLayoutProperty(id, 'visibility') ?? 'visible'); map.setLayoutProperty(id, 'visibility', 'none'); }
-      else { paint(id, 'fill-color', /water/.test(id) ? M.water : M.resid); paint(id, 'fill-outline-color', M.blockLine); }
-    } else if (night && type === 'line') paint(id, 'line-color', /water/.test(id) ? M.water : M.casing);
-  }
-  labelsDone = true;
-}
+let buildingLayers = [];
+const collectBuildingLayers = () => {
+  buildingLayers = map.getStyle().layers.filter(layer =>
+    layer.type === 'fill-extrusion' && (/building/i.test(layer.id) || layer['source-layer'] === 'building')).map(layer => layer.id);
+};
 // Day ↔ Night on the running map
 function setTheme(next) {
   if (next === night) return;
@@ -551,19 +533,46 @@ function setTheme(next) {
   Object.assign(M, THEMES[night ? 'night' : 'day']);
   paintGround();
   document.documentElement.classList.toggle('night', night);
-  recenter.style.color = M.control;
+  recenter.style.color = M.route;
   drawPin();
   if (!ready) return;
-  restyle();
-  for (const [id, color] of [['road-casing', M.routeCasing], ['road', M.route], ['approach-casing', M.routeCasing], ['approach', M.approach]]) if (map.getLayer(id)) map.setPaintProperty(id, 'line-color', color);
-  applyThreeD(false);
-  if (aerialActive) styleAerialOverlays();
-  for (const stop of [startMarker, endMarker]) { const name = stop?.getElement().querySelector('.stop-label span'); if (name) landmarkWidths.unobserve(name); stop?.remove(); }
+  map.setStyle(styleFor(night), { diff: true, transformStyle });
+  landmarkWidths.disconnect();
+  startMarker?.remove();
+  endMarker?.remove();
   startMarker = endMarker = undefined;
   if (!free()) drawStops();
 }
 let threeD = false;
-const extrude = () => threeD && !!state.tilt && state.mode !== 'pin' && !still() && !webglLost && !failed;
+// MapLibre already owns the canvas's WebGL2 context. A WebGL1 request here always returns null.
+function lowEndGpu() {
+  const { hardwareConcurrency: cores, deviceMemory: memory } = navigator;
+  if ((cores > 0 && cores <= 4) || (memory > 0 && memory <= 3)) return true;
+  try {
+    const gl = map.getCanvas().getContext('webgl2');
+    const info = gl?.getExtension('WEBGL_debug_renderer_info');
+    return !!info && /swiftshader|llvmpipe|software|mali-4|mali-t6|adreno \(tm\) [23]|powervr/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
+  } catch {
+    // If the browser restricts renderer details, rely on the frame timings.
+    return false;
+  }
+}
+let gpuBudgetExceeded = false, slowFrames = 0, previousFrame;
+function resetFrameBudget() {
+  previousFrame = null;
+  slowFrames = 0;
+}
+function watchFrames() {
+  if (!extrude()) return resetFrameBudget();
+  const now = performance.now();
+  slowFrames = previousFrame != null && now - previousFrame > 50 ? slowFrames + 1 : 0;
+  previousFrame = now;
+  if (slowFrames < 4) return;
+  gpuBudgetExceeded = true;
+  threeD = false;
+  applyThreeD(false);
+}
+const extrude = () => threeD && !gpuBudgetExceeded && !!state.tilt && !pinning() && !still() && !webglLost && !failed;
 const LIGHTS = {
   day: { anchor: 'map', color: '#FFE4BD', intensity: 0.38, position: [1.5, 210, 55] },
   night: { anchor: 'map', color: '#A9C4D8', intensity: 0.26, position: [1.5, 220, 45] },
@@ -593,39 +602,32 @@ function applyThreeD(animate = true) {
 }
 const tilt = document.getElementById('tilt');
 function drawTilt() {
-  tilt.hidden = !state.tilt || !!state.tiltHidden || pinning() || still() || webglLost || failed || (ready && !buildingLayers.length);
+  tilt.hidden = !state.tilt || !!state.tiltHidden || gpuBudgetExceeded || pinning() || still() || webglLost || failed || (ready && !buildingLayers.length);
   tilt.textContent = threeD ? '2D' : '3D';
   tilt.setAttribute('aria-label', String(config.buildings ?? '3D buildings'));
   tilt.setAttribute('aria-pressed', String(threeD));
 }
-tilt.onclick = () => { threeD = !threeD; applyThreeD(); };
+tilt.onclick = () => {
+  threeD = !threeD;
+  previousFrame = performance.now();
+  slowFrames = 0;
+  applyThreeD();
+};
 let aerialActive = false, aerialBroken = false, aerialLoaded = false, aerialErrors = 0;
-const aerialSaved = new Map();
+const aerialSaved = [];
+// Snapshot only the properties changed for aerial contrast, from the current Day or Night style.
 function styleAerialOverlays() {
-  const set = (id, property, value) => {
-    const key = `${id}\n${property}`;
-    if (!aerialSaved.has(key)) { try { aerialSaved.set(key, map.getPaintProperty(id, property)); } catch { return; } }
-    try { map.setPaintProperty(id, property, value); } catch {}
-  };
+  aerialSaved.length = 0;
   for (const layer of map.getStyle().layers) {
-    const { id, type } = layer;
-    if (OWN_LAYERS.has(id)) continue;
-    if (type === 'symbol') {
-      set(id, 'text-color', '#FFFFFF');
-      set(id, 'text-halo-color', '#111318');
-      set(id, 'text-halo-width', 2);
-    } else if (type === 'line' && /^(road|tunnel|bridge)_/.test(id)) {
-      const casing = /casing/.test(id);
-      set(id, 'line-opacity', casing ? 0.55 : 0.72);
+    if (OWN_LAYERS.has(layer.id) || !aboveAerial(layer)) continue;
+    const paint = layer.type === 'symbol'
+      ? { 'text-color': '#FFFFFF', 'text-halo-color': '#111318', 'text-halo-width': 2 }
+      : { 'line-opacity': layer.id.includes('casing') ? 0.55 : 0.72 };
+    for (const [key, value] of Object.entries(paint)) {
+      aerialSaved.push([layer.id, key, map.getPaintProperty(layer.id, key)]);
+      map.setPaintProperty(layer.id, key, value);
     }
   }
-}
-function restoreAerialOverlays() {
-  for (const [key, value] of aerialSaved) {
-    const cut = key.indexOf('\n');
-    try { map.setPaintProperty(key.slice(0, cut), key.slice(cut + 1), value); } catch {}
-  }
-  aerialSaved.clear();
 }
 function applyAerial() {
   const want = !!state.aerial && pinning() && !aerialBroken && !webglLost && !failed;
@@ -643,19 +645,19 @@ function applyAerial() {
       });
     }
     if (!map.getLayer('wind-aerial')) {
-      const before = map.getStyle().layers.find(l => (l.type === 'line' && /^(road|tunnel|bridge)_/.test(l.id)) || l.type === 'symbol')?.id;
+      const before = map.getStyle().layers.find(aboveAerial)?.id;
       map.addLayer({ id: 'wind-aerial', type: 'raster', source: 'wind-aerial', minzoom: 15, paint: { 'raster-opacity': 0.92, 'raster-fade-duration': 150 } }, before);
     }
     styleAerialOverlays();
   } else {
     if (map.getLayer('wind-aerial')) map.removeLayer('wind-aerial');
     if (map.getSource('wind-aerial')) map.removeSource('wind-aerial');
-    restoreAerialOverlays();
-    restyle();
+    for (const [id, key, value] of aerialSaved) map.setPaintProperty(id, key, value);
+    aerialSaved.length = 0;
   }
 }
-window.windAerialLoaded = () => { aerialLoaded = true; aerialErrors = 0; };
-window.windAerialError = () => {
+function aerialTileLoaded() { aerialLoaded = true; aerialErrors = 0; }
+function aerialTileError() {
   if (!aerialActive) return;
   aerialErrors += 1;
   if (!aerialLoaded || aerialErrors >= 3) {
@@ -663,29 +665,28 @@ window.windAerialError = () => {
     applyAerial();
     send({ type: 'aerial-fallback' });
   }
-};
-window.windApplyAerial = applyAerial;
+}
 let startMarker, endMarker;
 const landmarkWidths = new ResizeObserver(entries => {
   for (const { target, contentRect } of entries) target.classList.toggle('too-short', contentRect.width < 40 && target.scrollWidth > target.clientWidth);
 });
-const placeStop = (existing, point, color, square) => {
+const placeStop = (existing, point, square) => {
   if (!validPoint(point)) {
     const name = existing?.getElement().querySelector('.stop-label span');
     if (name) landmarkWidths.unobserve(name);
-    existing?.remove(); return undefined;
+    existing?.remove();
+    return;
   }
-  const stop = existing ?? new ml.Marker({ element: stopMarker(color, square) }).setLngLat([point.longitude, point.latitude]).addTo(map);
-  stop.setLngLat([point.longitude, point.latitude]);
-  return stop;
+  const position = [point.longitude, point.latitude];
+  return existing ? existing.setLngLat(position) : new ml.Marker({ element: stopMarker(M.ring, square) }).setLngLat(position).addTo(map);
 };
 function drawStops() {
-  startMarker = placeStop(startMarker, state.pickup, M.ring, false);
-  endMarker = placeStop(endMarker, state.dropoff, M.ring, true);
+  startMarker = placeStop(startMarker, state.pickup, false);
+  endMarker = placeStop(endMarker, state.dropoff, true);
   const guards = [state.pickup, state.dropoff].filter(validPoint), guardKey = guards.map(p => `${p.latitude},${p.longitude}`).join('|');
   if (guardKey !== drawnGuard) {
     drawnGuard = guardKey;
-    map.getSource('stop-guard')?.setData({ type: 'FeatureCollection', features: guards.map(p => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [p.longitude, p.latitude] } })) });
+    map.getSource('stop-guard')?.setData({ type: 'FeatureCollection', features: guards.map(p => pointFeature(p)) });
   }
   const etaAt = state.driver && state.focus === 'pickup' ? startMarker : endMarker;
   for (const [stop, text] of [[startMarker, state.labels?.pickup], [endMarker, state.labels?.dropoff]]) {
@@ -704,36 +705,56 @@ function drawStops() {
   layLabels();
 }
 function layLabels() {
-  const other = state.driver && state.focus ? state.driver : null;
+  const { left = 0, right = 0, top = 0, bottom = 0 } = state.insets;
+  const width = mapEl.clientWidth - right, height = mapEl.clientHeight - bottom;
+  const controls = [rail, mapEl.querySelector?.('.maplibregl-ctrl-attrib-button')]
+    .map(el => el?.getBoundingClientRect?.()).filter(box => box?.width && box.height);
+  const clear = (a, b, gap) => a.right + gap <= b.left || b.right + gap <= a.left || a.bottom + gap <= b.top || b.bottom + gap <= a.top;
+  const line = (!state.stale && state.approach) || state.road || [];
+  const count = Math.min(40, line.length);
+  const route = [];
+  for (let i = 0; i < count; i++) {
+    const point = line[count < line.length ? Math.round(i * (line.length - 1) / 39) : i];
+    if (!Array.isArray(point) || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) continue;
+    const p = map.project(point);
+    if (Number.isFinite(p.x) && Number.isFinite(p.y)) route.push(p);
+  }
+
+  // Separating axes for a segment and a box: check X and Y, then the normal to the road.
+  function crosses(a, b, box) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const x = (box.left + box.right) / 2 - a.x, y = (box.top + box.bottom) / 2 - a.y;
+    const w = (box.right - box.left) / 2 + 6, h = (box.bottom - box.top) / 2 + 6;
+    return Math.abs(x - dx / 2) <= w + Math.abs(dx / 2) && Math.abs(y - dy / 2) <= h + Math.abs(dy / 2)
+      && Math.abs(x * dy - y * dx) <= w * Math.abs(dy) + h * Math.abs(dx);
+  }
+
   const rows = [];
-  for (const [stop, point, far] of [[startMarker, state.pickup, other ?? state.dropoff], [endMarker, state.dropoff, other ?? state.pickup]]) {
-    const el = stop?.getElement?.(), label = el?.querySelector?.('.stop-label');
-    if (!label || !validPoint(point)) continue;
-    if (label.hidden || typeof map.project !== 'function' || !label.style?.setProperty) continue;
-    const { x, y } = map.project([point.longitude, point.latitude]), half = label.offsetWidth / 2;
-    const height = label.offsetHeight, end = stop === endMarker;
-    const aboveTop = y - (end ? 44 : 16) - height, belowTop = y + (end ? 7 : 16);
-    const fits = top => top >= state.insets.top + 4 && top + height <= mapEl.clientHeight - state.insets.bottom - 4;
+  for (const [stop, point, far] of [[startMarker, state.pickup, state.dropoff], [endMarker, state.dropoff, state.pickup]]) {
+    const el = stop?.getElement(), label = el?.querySelector('.stop-label');
+    if (!label || label.hidden || !validPoint(point)) continue;
+    const { x, y } = map.project([point.longitude, point.latitude]);
+    const half = label.offsetWidth / 2, size = label.offsetHeight, end = stop === endMarker;
+    const low = left + 8 + half, high = width - 8 - half;
     const options = [];
-    const prefersBelow = validPoint(far) && point.latitude < far.latitude;
-    for (const under of [prefersBelow, !prefersBelow]) {
-      const top = under ? belowTop : aboveTop;
-      if (!fits(top) || !half || !height) continue;
-      const railBottom = mapEl.clientHeight - state.insets.bottom - 12, railTop = railBottom - (rail?.offsetHeight || 0);
-      const beside = railTop < railBottom && top + height > railTop && top < railBottom ? 60 : 0;
-      const low = (state.insets.left ?? 0) + 8 + half + (config.language === 'ar' ? beside : 0), high = mapEl.clientWidth - (state.insets.right ?? 0) - 8 - half - (config.language === 'ar' ? 0 : beside);
-      if (low > high || x < (state.insets.left ?? 0) - 20 || x > mapEl.clientWidth - (state.insets.right ?? 0) + 20) continue;
-      const nudge = Math.max(low - x, Math.min(high - x, Math.round(Math.max(low, Math.min(high, x)) - x)));
-      options.push({ under, nudge, top, bottom: top + height, left: x + nudge - half, right: x + nudge + half });
+    const below = validPoint(far) && point.latitude < far.latitude;
+    if (half && size && low <= high && x >= left - 20 && x <= width + 20) {
+      for (const [under, shift] of [[below, 0], [below, -half - 12], [below, half + 12], [!below, 0]]) {
+        // CSS positions the label from the edge of a 22px marker. Projection gives its centre.
+        const y0 = under ? y + (end ? 7 : 16) : y - (end ? 44 : 16) - size;
+        if (y0 < top + 8 || y0 + size > height - 8) continue;
+        const center = Math.max(low, Math.min(high, x + shift));
+        const box = { under, nudge: center - x, top: y0, bottom: y0 + size, left: center - half, right: center + half };
+        if (controls.every(control => clear(box, control, 8)) && !route.some((p, i) => i && crosses(route[i - 1], p, box))) options.push(box);
+      }
     }
-    rows.push({ stop, el, label, options, chosen: options[0] });
+    rows.push({ el, label, options, chosen: options[0] });
   }
   if (rows.length === 2 && rows.every(row => row.chosen)) {
     const [first, second] = state.eta && !(state.driver && state.focus === 'pickup') ? [rows[1], rows[0]] : rows;
-    const clear = (a, b) => a.right + 4 <= b.left || b.right + 4 <= a.left || a.bottom + 4 <= b.top || b.bottom + 4 <= a.top;
     second.chosen = undefined;
     for (const a of first.options) {
-      const b = second.options.find(b => clear(a, b));
+      const b = second.options.find(b => clear(a, b, 4));
       if (b) { first.chosen = a; second.chosen = b; break; }
     }
   }
@@ -745,6 +766,39 @@ function layLabels() {
   }
 }
 map.on('move', () => { if (state.mode === 'route') layLabels(); });
+// Re-attach missing images and layers after a full reload as well as a style diff.
+function ensureWindLayers() {
+  for (const id of ['road', 'approach', 'accuracy', 'user-accuracy', 'cars', 'stop-guard']) {
+    if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: empty });
+  }
+  const add = layer => { if (!map.getLayer(layer.id)) map.addLayer(layer); };
+  const cap = { 'line-join': 'round', 'line-cap': 'round' };
+  add({ id: 'road-casing', type: 'line', source: 'road', layout: cap, paint: { 'line-color': M.routeCasing, 'line-width': 10 } });
+  add({ id: 'road', type: 'line', source: 'road', layout: cap, paint: { 'line-color': M.route, 'line-width': 6 } });
+  add({ id: 'approach-casing', type: 'line', source: 'approach', layout: cap, paint: { 'line-color': M.routeCasing, 'line-width': 10.5 } });
+  add({ id: 'approach', type: 'line', source: 'approach', layout: cap, paint: { 'line-color': M.route, 'line-width': 6.5 } });
+  add({ id: 'accuracy', type: 'circle', source: 'accuracy',
+    paint: { 'circle-color': C.blue, 'circle-opacity': 0.12, 'circle-stroke-color': C.blue, 'circle-stroke-opacity': 0.3, 'circle-stroke-width': 1 } });
+  add({ id: 'user-accuracy', type: 'circle', source: 'user-accuracy',
+    paint: { 'circle-color': '#0A84E0', 'circle-opacity': 0.12, 'circle-stroke-color': '#0A84E0', 'circle-stroke-opacity': 0.25, 'circle-stroke-width': 1 } });
+  if (!map.hasImage('nearby-car')) {
+    const car = carImage();
+    if (car) map.addImage('nearby-car', car, { pixelRatio: 2 });
+  }
+  add({ id: 'cars', type: 'symbol', source: 'cars', paint: { 'icon-opacity': 0.9 },
+    layout: { 'icon-image': 'nearby-car', 'icon-rotate': ['get', 'rotation'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true } });
+  if (nearSheet) dressCars(); // Reloads discard the car heading images too.
+  if (!map.hasImage('stop-guard')) map.addImage('stop-guard', { width: 96, height: 52, data: new Uint8Array(96 * 52 * 4) });
+  add({ id: 'stop-guard', type: 'symbol', source: 'stop-guard', layout: { 'icon-image': 'stop-guard', 'icon-anchor': 'bottom', 'icon-offset': [0, 9], 'icon-allow-overlap': true } });
+}
+map.on('style.load', () => {
+  ensureWindLayers();
+  collectBuildingLayers();
+  if (!ready) return;
+  applyThreeD(false);
+  if (aerialActive) styleAerialOverlays();
+  if (!free()) drawStops();
+});
 function applyMode() {
   if (state.mode === drawnMode) return;
   const was = drawnMode;
@@ -761,7 +815,7 @@ function applyMode() {
     startMarker?.remove(); endMarker?.remove(); startMarker = endMarker = undefined;
     closedMarkers.forEach(m => m.remove()); closedMarkers = [];
     for (const id of ['road', 'approach', 'stop-guard']) map.getSource(id)?.setData(empty);
-    drawnLines = ''; drawnClosed = ''; framed = ''; drawnGuard = ''; linesRef = []; framedRef = [];
+    drawnLines = {}; drawnClosed = ''; framed = ''; drawnGuard = ''; framedRef = [];
     recenter.style.display = 'none';
     map.setPadding(freePadding()); pinAt(freePadding());
     if (state.center) map.jumpTo({ center: [state.center.longitude, state.center.latitude], ...(was === 'route' ? { zoom: config.zoom ?? 16 } : {}) });
@@ -771,27 +825,15 @@ function applyMode() {
     drawStops();
     refit(still() ? 0 : 500);
   }
-  if (typeof window !== 'undefined') window.windApplyAerial?.();
+  applyAerial();
 }
 map.once('style.load', () => {
   ready = true;
   send({ type: 'drawing' });
-  restyle();
-  applyThreeD(false);
-  applyAerial();
-  for (const id of ['road', 'approach', 'accuracy', 'user-accuracy', 'cars', 'stop-guard']) map.addSource(id, { type: 'geojson', data: empty });
-  const cap = { 'line-join': 'round', 'line-cap': 'round' };
-  map.addLayer({ id: 'road-casing', type: 'line', source: 'road', layout: cap, paint: { 'line-color': M.routeCasing, 'line-width': 10 } });
-  map.addLayer({ id: 'road', type: 'line', source: 'road', layout: cap, paint: { 'line-color': M.route, 'line-width': 6 } });
-  map.addLayer({ id: 'approach-casing', type: 'line', source: 'approach', layout: cap, paint: { 'line-color': M.routeCasing, 'line-width': 10.5 } });
-  map.addLayer({ id: 'approach', type: 'line', source: 'approach', layout: cap, paint: { 'line-color': M.approach, 'line-width': 6.5 } });
-  map.addLayer({ id: 'accuracy', type: 'circle', source: 'accuracy', paint: { 'circle-color': C.blue, 'circle-opacity': 0.12, 'circle-stroke-color': C.blue, 'circle-stroke-opacity': 0.3, 'circle-stroke-width': 1 } });
-  map.addLayer({ id: 'user-accuracy', type: 'circle', source: 'user-accuracy', paint: { 'circle-color': '#0A84E0', 'circle-opacity': 0.12, 'circle-stroke-color': '#0A84E0', 'circle-stroke-opacity': 0.25, 'circle-stroke-width': 1 } });
-  const car = carImage();
-  if (car) map.addImage('nearby-car', car, { pixelRatio: 2 });
-  map.addLayer({ id: 'cars', type: 'symbol', source: 'cars', layout: { 'icon-image': 'nearby-car', 'icon-rotate': ['get', 'rotation'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true }, paint: { 'icon-opacity': 0.9 } });
-  map.addImage('stop-guard', { width: 96, height: 52, data: new Uint8Array(96 * 52 * 4) });
-  map.addLayer({ id: 'stop-guard', type: 'symbol', source: 'stop-guard', layout: { 'icon-image': 'stop-guard', 'icon-anchor': 'bottom', 'icon-offset': [0, 9], 'icon-allow-overlap': true } });
+  gpuBudgetExceeded = !(config.test === true && config.force3d === true) && lowEndGpu();
+  map.on('render', watchFrames);
+  map.on('idle', resetFrameBudget);
+  if (night !== NIGHT) map.setStyle(styleFor(night), { diff: true, transformStyle });
   map.on('movestart', e => { if (pinning() && e.originalEvent) { pinDragged = true; pinEl.classList.add('lift'); send({ type: 'moving' }); } });
   map.on('dragstart', () => { if (pinning()) { pinDragged = true; send({ type: 'gesture' }); } else userMoved(); });
   map.on('zoomstart', e => { if (e.originalEvent) { if (pinning()) { pinDragged = true; send({ type: 'gesture' }); } else userMoved(); } });
@@ -852,27 +894,33 @@ map.once('style.load', () => {
 });
 const HEBREW = /[\u0590-\u05FF]/;
 const ARABIC = /[\u0621-\u063A\u0641-\u064A]/;
-const placeName = p => p && (config.language === 'ar'
-  ? [p['name:ar'], typeof p.name === 'string' && ARABIC.test(p.name) && p.name, p['name:en'], p['name:latin'], p.name]
-  : [p['name:en'], p['name:latin'], p.name, p['name:ar']])
-  .find(n => typeof n === 'string' && n.trim() && !HEBREW.test(n));
+function placeName(p) {
+  if (!p) return;
+  const arabic = config.language === 'ar';
+  const fields = arabic ? ['name:ar', 'name'] : ['name:en', 'name:latin', 'name', 'name:ar'];
+  for (const key of fields) {
+    if (typeof p[key] !== 'string') continue;
+    const name = p[key].split(/[;|]/).map(part => part.trim()).find(part => part && !HEBREW.test(part) && (!arabic || ARABIC.test(part)));
+    if (name) return name;
+  }
+}
 function placeTap(e) {
   const layers = map.getStyle().layers.filter(l => l.type === 'symbol' && /^(poi|airport)/.test(l.id)).map(l => l.id);
   if (!layers.length) return;
   const { x, y } = e.point;
-  const named = map.queryRenderedFeatures([[x - 22, y - 22], [x + 22, y + 22]], { layers }).filter(f => placeName(f.properties));
-  const hit = named.length > 1 && typeof map.project === 'function'
-    ? named.slice().sort((a, b) => {
-      const pa = a.geometry?.type === 'Point' ? map.project(a.geometry.coordinates) : e.point;
-      const pb = b.geometry?.type === 'Point' ? map.project(b.geometry.coordinates) : e.point;
-      return Math.hypot(pa.x - x, pa.y - y) - Math.hypot(pb.x - x, pb.y - y);
-    })[0]
-    : named[0];
+  let hit, name, nearest = Infinity;
+  for (const feature of map.queryRenderedFeatures([[x - 22, y - 22], [x + 22, y + 22]], { layers })) {
+    const candidate = placeName(feature.properties);
+    if (!candidate) continue;
+    const p = feature.geometry?.type === 'Point' && map.project ? map.project(feature.geometry.coordinates) : e.point;
+    const distance = Math.hypot(p.x - x, p.y - y);
+    if (distance < nearest) { nearest = distance; hit = feature; name = candidate; }
+  }
   if (!hit) return;
-  const p = hit.properties, name = placeName(p);
+  const p = hit.properties;
   const [longitude, latitude] = hit.geometry?.type === 'Point' ? hit.geometry.coordinates : [e.lngLat.lng, e.lngLat.lat];
-  if (!name || !validPoint({ latitude, longitude })) return;
-  send({ type: 'poi', name: name.trim().slice(0, 120), latitude, longitude, class: typeof p.class === 'string' ? p.class.slice(0, 40) : '' });
+  if (!validPoint({ latitude, longitude })) return;
+  send({ type: 'poi', name: name.slice(0, 120), latitude, longitude, class: typeof p.class === 'string' ? p.class.slice(0, 40) : '' });
 }
 const followOffset = () => {
   const { left = 0, right = 0, top, bottom } = state.insets;
@@ -893,8 +941,8 @@ const followOffset = () => {
   return [x - east * lead / 80, y + north * lead / 80];
 };
 let previousOverview = null;
-let drawnLines = '', drawnDriver = '', drawnClosed = '', framed = '', closedMarkers = [];
-let linesRef = [], framedRef = [], drawnRoadOpacity = null, drawnGuard = '', drawnCars = '', drawnUser = '';
+let drawnLines = {}, drawnDriver = '', drawnClosed = '', framed = '', closedMarkers = [];
+let framedRef = [], drawnRoadOpacity = null, drawnGuard = '', drawnCars = '', drawnUser = '';
 let journeyFocus = false;
 const hiddenPois = new Map();
 const wantsJourney = () => !!(state.journey && !free() && !moved && !state.stale && validPoint(state.driver)
@@ -945,14 +993,12 @@ function refit(duration) {
 function draw(paddingChanged = false) {
   updateJourney(wantsJourney());
   if (free()) { drawDriver(); return; }
-  const linesKey = linesRef[0] === state.road && linesRef[1] === state.approach ? drawnLines : JSON.stringify([state.road, state.approach]);
-  linesRef = [state.road, state.approach];
-  if (linesKey !== drawnLines) {
-    drawnLines = linesKey;
-    for (const id of ['road', 'approach']) {
-      const points = validLine(state[id]);
-      map.getSource(id).setData(points ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: points } } : empty);
-    }
+  // The bridge keeps unchanged geometry by reference. Never upload a stale approach.
+  for (const id of ['road', 'approach']) {
+    const line = id === 'approach' && state.stale ? null : state[id];
+    if (drawnLines[id] === line) continue;
+    drawnLines[id] = line;
+    map.getSource(id).setData(validLine(line) ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } } : empty);
   }
   const closed = Array.isArray(state.closed) ? state.closed.filter(validPoint) : [];
   const closedKey = closed.map(p => `${p.latitude},${p.longitude}`).join('|');
@@ -1014,21 +1060,27 @@ function drawCars() {
 function drawUser() {
   drawCars();
   const user = validPoint(state.user) ? state.user : null;
-  const source = map.getSource('user-accuracy');
-  if (!user) { if (drawnUser !== '') { userMarker?.remove(); userMarker = undefined; source?.setData(empty); drawnUser = ''; } return; }
-  if (!userMarker) {
-    const el = document.createElement('div');
-    el.className = 'user-dot';
-    el.style.cssText = 'width:20px;height:20px;box-sizing:border-box;border-radius:10px;background:#0A84E0;border:3px solid #fff;box-shadow:0 0 0 1px rgba(10,132,224,.3),0 1px 4px rgba(0,0,0,.35)';
-    userMarker = new ml.Marker({ element: el });
-    userMarker.setLngLat([user.longitude, user.latitude]).addTo(map);
+  if (!user) {
+    if (drawnUser) {
+      userMarker.remove();
+      userMarker = undefined;
+      map.getSource('user-accuracy').setData(empty);
+      drawnUser = '';
+    }
+    return;
   }
   const userKey = `${user.latitude},${user.longitude},${user.accuracy}`;
   if (userKey === drawnUser) return;
   drawnUser = userKey;
-  userMarker.setLngLat([user.longitude, user.latitude]);
-  source?.setData(user.accuracy != null ? { type: 'Feature', geometry: { type: 'Point', coordinates: [user.longitude, user.latitude] }, properties: {} } : empty);
-  if (user.accuracy != null) map.setPaintProperty('user-accuracy', 'circle-radius', halo(user.accuracy, user.latitude));
+  const position = [user.longitude, user.latitude];
+  if (userMarker) userMarker.setLngLat(position);
+  else {
+    const el = document.createElement('div');
+    el.className = 'user-dot';
+    el.style.cssText = 'width:20px;height:20px;box-sizing:border-box;border-radius:10px;background:#0A84E0;border:3px solid #fff;box-shadow:0 0 0 1px rgba(10,132,224,.3),0 1px 4px rgba(0,0,0,.35)';
+    userMarker = new ml.Marker({ element: el }).setLngLat(position).addTo(map);
+  }
+  setAccuracy('user-accuracy', user, user);
 }
 function drawDriver() {
   const driver = state.mode !== 'pin' ? state.driver : null;
@@ -1057,9 +1109,7 @@ function drawDriver() {
   const turnFrom = turned ?? rotation;
   const snap = !!from && farJump(from, target);
   const origin = snap ? target : from ?? target;
-  const pt = p => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.longitude, p.latitude] }, properties: {} });
-  source.setData(driver.accuracy != null ? pt(origin) : empty);
-  if (driver.accuracy != null) map.setPaintProperty('accuracy', 'circle-radius', halo(driver.accuracy, target.latitude));
+  setAccuracy('accuracy', driver, origin, target.latitude);
   if (frame) cancelAnimationFrame(frame);
   const start = performance.now(), instant = still();
   const span = snap ? 0 : glideMs(at === undefined ? 0 : start - at);
@@ -1087,7 +1137,7 @@ function drawDriver() {
     marker?.setLngLat([p.longitude, p.latitude]);
     if (rotation !== null && marker) faceDriver(marker.getElement(), turned = turn(turnFrom, rotation, instant ? 1 : (t - start) / 500));
     shown = p;
-    if (driver.accuracy != null && (k >= 1 || t - haloAt > 100)) { haloAt = t; source.setData(pt(p)); }
+    if (driver.accuracy != null && (k >= 1 || t - haloAt > 100)) { haloAt = t; source.setData(pointFeature(p)); }
     if (k < 1) frame = requestAnimationFrame(step);
   };
   frame = requestAnimationFrame(step);
@@ -1099,6 +1149,14 @@ function driverMeta(driver, offset) {
   const frameKey = JSON.stringify([state.follow, state.focus, offset, !!state.stale, stop?.latitude, stop?.longitude, state.insets, labelTop(), mapEl.clientWidth, mapEl.clientHeight]);
   const key = driver ? JSON.stringify([driver.vehicle, driver.latitude, driver.longitude, target.latitude, target.longitude, driver.heading, driver.accuracy, frameKey]) : '';
   return { target, stop, offset, frameKey, key };
+}
+
+function pointFeature(point) {
+  return { type: 'Feature', geometry: { type: 'Point', coordinates: [point.longitude, point.latitude] }, properties: {} };
+}
+function setAccuracy(id, fix, center, latitude = center.latitude) {
+  map.getSource(id).setData(fix.accuracy == null ? empty : pointFeature(center));
+  if (fix.accuracy != null) map.setPaintProperty(id, 'circle-radius', halo(fix.accuracy, latitude));
 }
 </script>
 </body>

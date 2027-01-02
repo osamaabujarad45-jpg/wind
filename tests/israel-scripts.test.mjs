@@ -158,7 +158,10 @@ const swapCheck = swapGuard[0][1].replace('/etc/wind-db-swap', swapMarker);
 const configPath = join(root, 'wind-api.env'), processEnvPath = join(root, 'process-env');
 const configSwap = ['API_ENV=/etc/wind-api.env', `API_ENV=${configPath}`];
 const processSwap = ['"/proc/$pid/environ"', `"${processEnvPath}"`];
+const tileStore = join(root, 'wind-tiles'), mapConfig = join(root, 'map.Caddyfile');
+writeFileSync(mapConfig, readFileSync(new URL('../infra/vm-israel/Caddyfile', import.meta.url)));
 const install = script('install-release.sh', [nodeSwap,
+  ['/srv/wind-tiles', tileStore], ['/etc/caddy/Caddyfile', mapConfig],
   ['RELEASES=/opt/wind-releases; LIVE=/opt/windapi; DATA=/data; DB=/data/wind.db; HOLD=/etc/wind-ingress-hold', `RELEASES=${releases}; LIVE=${live}; DATA=${data}; DB=${db}; HOLD=${hold}`],
   ['SWAP=/etc/wind-db-swap', `SWAP=${swapMarker}`],
   configSwap, processSwap, ["prune /opt 'windapi-old-*'", `prune ${opt} 'windapi-old-*'`]]);
@@ -219,6 +222,14 @@ let tarN = 0;
 const release = (markers = []) => {
   const dir = mkdtempSync(join(root, 'rel-')), t = join(dir, 'windapi');
   mkdirSync(join(t, 'server'), { recursive: true }); mkdirSync(join(t, 'web'));
+  // Exercise the real inventory consumer with a stand-in for the candidate
+  // process. map-release.test.mjs covers rejection by the production verifier.
+  mkdirSync(join(t, 'web', 'tiles'));
+  writeFileSync(join(t, 'web', 'tiles', 'map object.pbf'), 'shared object');
+  writeFileSync(join(t, 'server', 'map-release.ts'), `
+if (process.env.FAKE_MAP_INVALID) throw Error('invalid production map');
+process.stdout.write('map object.pbf\\0');
+`);
   // The dry run only has to stay up; it records the environment it was given.
   writeFileSync(join(t, 'server', 'main.ts'), `
 if (process.env.PORT === '4010') {
@@ -539,17 +550,31 @@ try {
   // 1. A host from before the symlink: its /opt/windapi directory becomes legacy-<time>, the checkpoint follows the freeze.
   freshDb(db); setUnits();
   mkdirSync(join(live, 'server'), { recursive: true }); writeFileSync(join(live, 'server', 'main.ts'), '');
+  const invalidMap = run(install, release(), { FAKE_MAP_INVALID: '1' });
+  assert.match(invalidMap.err, /invalid production map/);
+  assert.notEqual(invalidMap.status, 0);
+  assert.ok(!existsSync(tileStore) && !invalidMap.calls.some(c => c.startsWith('systemctl stop')));
   let r = run(install, release(), { FAKE_WRITE_ON_STOP: 'acknowledged-at-stop' });
   assert.equal(r.status, 0, r.err);
+  const sharedMap = join(tileStore, 'map object.pbf');
+  assert.equal(readFileSync(sharedMap, 'utf8'), 'shared object');
   assert.ok(statSync(live).isDirectory() && active().startsWith(`${releases}/`), 'the live path is a symlink to a release');
   let first = active();
+  const dry = JSON.parse(readFileSync(dryEnv, 'utf8'));
+  writeFileSync(sharedMap, 'prior release');
+  const conflict = run(install, release());
+  assert.match(conflict.err, /immutable map conflict/);
+  assert.notEqual(conflict.status, 0);
+  assert.equal(active(), first);
+  assert.equal(readFileSync(sharedMap, 'utf8'), 'prior release');
+  assert.ok(!conflict.calls.some(c => c.startsWith('systemctl stop')));
+  writeFileSync(sharedMap, 'shared object');
   assert.ok(!existsSync(hold), 'the ingress hold is lifted at the commit');
   assert.ok(readdirSync(releases).some(n => n.startsWith('legacy-')), 'the legacy tree is kept as a release');
   const stops = r.calls.filter(c => /systemctl (stop|start) (caddy|wind-api)$/.test(c));
   assert.deepEqual(stops, ['systemctl stop caddy', 'systemctl stop wind-api', 'systemctl start wind-api', 'systemctl start caddy'], 'Caddy closes first and opens last');
   const checkpoint = readdirSync(join(data, 'backups')).find(n => n.startsWith('pre-install-'));
   assert.deepEqual(notes(join(data, 'backups', checkpoint)), ['first', 'acknowledged-at-stop'], 'the checkpoint holds the write acknowledged while stopping');
-  const dry = JSON.parse(readFileSync(dryEnv, 'utf8'));
   for (const name of ['WIND_FIREBASE_API_KEY', 'WIND_PUBSUB_ENABLED', 'WIND_PUBSUB_ENDPOINT', 'WIND_EXPO_PUSH_ENABLED', 'WIND_ACS_KEY', 'OSRM_URL']) {
     assert.equal(dry[name], undefined, `${name} stays out of the dry run`);
   }
@@ -1470,8 +1495,12 @@ esac`);
     writeStub('sleep', 'exit 0');
     const runBuild = (extra = {}) => spawnSync('bash', [buildCopy, bWs, 'test'], {
       encoding: 'utf8',
-      env: { PATH: `${bBin}:${process.env.PATH}`, WIND_API_HOST: 'wind.example.org', ...extra },
+      env: { PATH: `${bBin}:${process.env.PATH}`, WIND_API_HOST: 'wind.example.org', WIND_TILES_DIR: tileStore, ...extra },
     });
+
+    const noMap = runBuild({ WIND_TILES_DIR: '' });
+    assert.notEqual(noMap.status, 0);
+    assert.match(noMap.stderr, /set WIND_TILES_DIR/);
 
     const publisherPath = join(bWs, 'infra', 'vm-israel', 'publish-apk.sh');
     writeFileSync(publisherPath, publishText.replace(apkSigner, '0'.repeat(64)));

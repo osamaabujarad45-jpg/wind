@@ -30,7 +30,7 @@ Map credits use MapLibre’s own information button with a 44 × 44 touch target
 
 ### Two asset rules (16 December, from device QA; gaps V6)
 
-5. **Labels speak the UI language at every zoom (V6, G8).** In the Arabic UI a place label is `name:ar`, else a `name` with an Arabic letter and no Hebrew letter (`شارع 60`, `مطعم KFC`), else no label; never a Latin-only fallback ("RESHIT", "OZ TSION"). The English UI keeps `name:en` → `name:latin` → non-Hebrew `name`. A tapped place may open under its Latin name when it has no Arabic one.
+5. **Labels speak the UI language at every zoom (V6, G8).** In the Arabic UI a place label is `name:ar`, else a `name` with an Arabic letter and no Hebrew letter (`شارع 60`, `مطعم KFC`), else no label; never a Latin-only fallback ("RESHIT", "OZ TSION"). The English UI keeps `name:en` → `name:latin` → non-Hebrew `name`. Arabic taps never fall back to Latin or English.
 6. **Every icon the style references loads (V6, implemented).** `public/map.html` registers a `styleimagemissing` resolver so missing style sprite icons never log unhandled `addImage` failures or leave holes on the map.
 
 **Vehicles** (Wind 5). The captain's marker is the vehicle they drive (taxi-yellow `#FFC72C` for the active captain; muted grey/slate for nearby cars so your own captain is the only yellow car on the map). An old fix fades to 45% as before.
