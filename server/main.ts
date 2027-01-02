@@ -3012,9 +3012,14 @@ async function newJobPush(service: Service, orderId: number, customerId: number,
   const next = { shared: !!Number(job?.shared ?? 0), option: job?.option == null ? null : String(job.option) };
   const fits = vehicles.filter(v => vehicleServices[v].includes(service) && canTake([], service, next, v));
   if (!fits.length) return emptyOk;
+  const now = Date.now(), createdFloor = now - SESSION_DAYS * DAY, idleFloor = now - SESSION_IDLE_DAYS * DAY;
+  const liveWebPush = `EXISTS(SELECT 1 FROM push_subscriptions p WHERE p.user_id = u.id
+    AND EXISTS(SELECT 1 FROM sessions s WHERE s.user_id = p.user_id
+      AND (p.auth_session_hash IS NULL OR s.token_hash = p.auth_session_hash)
+      AND s.created_at > ? AND COALESCE(s.last_seen_at, s.created_at) > ?))`;
   const reachable = (await nativePushAvailable(persistence))
-    ? '(EXISTS(SELECT 1 FROM push_subscriptions p WHERE p.user_id = u.id) OR EXISTS(SELECT 1 FROM native_push_tokens n WHERE n.user_id = u.id AND n.disabled_at IS NULL))'
-    : 'EXISTS(SELECT 1 FROM push_subscriptions p WHERE p.user_id = u.id)';
+    ? `(${liveWebPush} OR EXISTS(SELECT 1 FROM native_push_tokens n WHERE n.user_id = u.id AND n.disabled_at IS NULL))`
+    : liveWebPush;
   // RIDE-13: a parcel or a shared ride also reaches drivers whose load can share (parcels, shared riders); seats are counted below.
   const pooled = poolable({ service, shared: next.shared });
   const candidates = (await all(`SELECT u.id, u.vehicle FROM users u WHERE u.role = 'driver' AND u.status = 'active' ${production && selfService ? 'AND u.approved_at IS NOT NULL' : ''}
@@ -3024,7 +3029,7 @@ async function newJobPush(service: Service, orderId: number, customerId: number,
     AND (u.heading_city IS NULL OR u.heading_until <= ? OR u.heading_city = (SELECT dropoff_city FROM orders WHERE id = ?))
     AND ${pooled // a parcel or shared ride reaches drivers whose whole load can share; the rest need an empty vehicle
     ? `NOT EXISTS(SELECT 1 FROM orders o WHERE o.driver_id = u.id AND o.status IN (${activeSql}) AND NOT ${poolableSql('o')})`
-    : `NOT EXISTS(SELECT 1 FROM orders o WHERE o.driver_id = u.id AND o.status IN (${activeSql}))`} ORDER BY random() LIMIT ${pooled ? 400 : 100}`, ...fits, exceptDriver, orderId, Date.now(), orderId)); // ponytail: random fairness; nearest-first when driver positions are kept between jobs
+    : `NOT EXISTS(SELECT 1 FROM orders o WHERE o.driver_id = u.id AND o.status IN (${activeSql}))`} ORDER BY random() LIMIT ${pooled ? 400 : 100}`, ...fits, createdFloor, idleFloor, exceptDriver, orderId, now, orderId)); // ponytail: random fairness; nearest-first when driver positions are kept between jobs
   // Seats are counted after the random draw, so the pooled draw is wider and the 100 alerts come from cars that fit.
   let drivers = candidates;
   if (pooled && candidates.length) { // one query for every candidate's load, not one each

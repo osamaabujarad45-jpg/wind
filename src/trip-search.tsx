@@ -1,6 +1,6 @@
 // "Where to?": pickup and destination fields over instant suggestions from the server's Palestine place index, with saved
 // and recent places first. Works offline for towns and saved places. The fallback asks OpenStreetMap's wider search.
-import { Children, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Children, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -76,15 +76,14 @@ function Plate({ children }: { children: React.ReactNode }) {
   return Children.toArray(children).length ? <View style={styles.plateOuter}><View style={styles.plate}><View style={styles.plateRows}>{children}</View></View></View> : null;
 }
 
-function useWiderSearchAbort() {
-  const widerAbort = useRef<AbortController | null>(null);
-  const abortWider = () => {
-    const active = widerAbort.current;
-    widerAbort.current = null;
+function useWiderSearchAbort(widerAbortRef: { current: AbortController | null }) {
+  const abortWider = useCallback(() => {
+    const active = widerAbortRef.current;
+    widerAbortRef.current = null;
     if (active) try { active.abort(); } catch { /* ignore runtime abort errors */ }
-  };
-  useEffect(() => abortWider, []);
-  return { widerAbort, abortWider };
+  }, [widerAbortRef]);
+  useEffect(() => abortWider, [abortWider]);
+  return abortWider;
 }
 
 type SuggestIntent = { term: string; field: TripField; language: 'ar' | 'en'; nearText: string };
@@ -102,30 +101,29 @@ function requestSuggestions(intent: SuggestIntent, receive: (answer: SuggestAnsw
   };
 }
 
-function usePlaceSuggestions({ term, field, language, nearText }: SuggestIntent) {
-  const suggestSeq = useRef(0);
-  const { widerAbort, abortWider } = useWiderSearchAbort();
+function usePlaceSuggestions({ term, field, language, nearText, abortWider }: SuggestIntent & { abortWider: () => void }) {
+  const suggestSeqRef = useRef(0);
   // Identity changes even on A -> B -> A. Local distance updates do not start another search.
   const [attempt, setAttempt] = useState(0);
   const intent = useMemo(() => ({ term, field, language, nearText, attempt }), [term, field, language, nearText, attempt]);
   const [answer, setAnswer] = useState<(SuggestAnswer & { intent: typeof intent; seq: number }) | null>(null);
   // Retire old taps at commit, before the next debounce or a queued press can run.
   useLayoutEffect(() => {
-    const seq = ++suggestSeq.current;
+    const seq = ++suggestSeqRef.current;
     if (!intent.term) return;
     const cancel = requestSuggestions(intent, result => {
-      if (suggestSeq.current === seq) setAnswer({ intent, seq, ...result });
+      if (suggestSeqRef.current === seq) setAnswer({ intent, seq, ...result });
     });
     return () => {
-      if (suggestSeq.current === seq) suggestSeq.current = seq + 1;
+      if (suggestSeqRef.current === seq) suggestSeqRef.current = seq + 1;
       abortWider();
       cancel();
     };
-  }, [intent]);
+  }, [intent, abortWider]);
   const shown = answer?.intent === intent ? answer : null;
-  const isCurrent = () => shown?.seq === suggestSeq.current;
+  const isCurrent = () => shown?.seq === suggestSeqRef.current;
   const retry = () => { if (isCurrent()) setAttempt(value => value + 1); };
-  return { shown, setAnswer, isCurrent, retry, suggestSeq, abortWider, widerAbort };
+  return { shown, setAnswer, isCurrent, retry, suggestSeqRef };
 }
 
 export function TripSearch({ service, field, onField, pickupText, dropoffText, near, distanceFrom, places, locating, locationError, notice, onRetry, onPick, onMap, onLocate, onClose, onForget, onSuggest, intro }: {
@@ -169,7 +167,9 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   useEffect(() => { inputs.current[field]?.focus(); }, [field]);
   const nearText = near ? `&near=${near.latitude.toFixed(4)},${near.longitude.toFixed(4)}` : '';
   const distanceOrigin = distanceFrom !== undefined ? distanceFrom : near;
-  const { shown, setAnswer, isCurrent, retry, suggestSeq, abortWider, widerAbort } = usePlaceSuggestions({ term, field, language, nearText });
+  const widerAbort = useRef<AbortController | null>(null);
+  const abortWider = useWiderSearchAbort(widerAbort);
+  const { shown, setAnswer, isCurrent, retry, suggestSeqRef } = usePlaceSuggestions({ term, field, language, nearText, abortWider });
   const [wider, setWider] = useState<{ key: number; hits: Hit[] | null; failed?: string } | null>(null);
   // GEO-03: a coordinate pair, map link or Plus Code read here; a short link is read by the server, once the typing pauses.
   const linkUrl = shared && 'shortLink' in shared ? shared.shortLink : '';
@@ -223,13 +223,13 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   // Towns from the app's own list only when the server cannot answer, so search never comes up empty offline.
   const offlineTowns = term && shown?.failed ? searchPlaces(term).choices.filter(p => !p.saved) : [];
   // Dismiss before the step changes: once this field unmounts there is nothing left to blur, and the keyboard stays over the map pin's confirm button.
-  const pick = (place: TripPlace) => { suggestSeq.current++; setAnswer(null); Keyboard.dismiss(); haptic.tap(); setQuery(q => ({ ...q, [field]: '' })); onPick(field, place); };
+  const pick = (place: TripPlace) => { suggestSeqRef.current++; setAnswer(null); Keyboard.dismiss(); haptic.tap(); setQuery(q => ({ ...q, [field]: '' })); onPick(field, place); };
   const pickHit = (hit: Hit) => {
     const point = { latitude: hit.latitude, longitude: hit.longitude }, near_ = servedCity(point);
     if (!near_) return;
     if (hit.kind === 'town' || hit.kind === 'area') {
       // The index point represents a locality, not a selected pickup or delivery spot.
-      suggestSeq.current++; setAnswer(null); setWider(null); Keyboard.dismiss(); haptic.tap();
+      suggestSeqRef.current++; setAnswer(null); setWider(null); Keyboard.dismiss(); haptic.tap();
       // A service-city result is the route's city stop, so keep the city-level flow used by
       // the offline city list. Smaller localities still need the pin confirmation.
       const serviceCity = serviceCities.find(item => item.id === near_
@@ -259,7 +259,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const placeName = (label: string, note: string) => label === 'other' || label === 'recent' ? note : c[`place_${label as 'home' | 'work'}`];
   const clearField = (which: TripField) => {
     latestSharedLookup.current = null;
-    suggestSeq.current++;
+    suggestSeqRef.current++;
     abortWider();
     setAnswer(null);
     setWider(null);
