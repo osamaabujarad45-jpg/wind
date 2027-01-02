@@ -128,16 +128,22 @@ async function createShopCartHarness() {
       return url.startsWith('pilot-cart:') ? { format: 'module', source: modules[url.slice('pilot-cart:'.length)], shortCircuit: true } : next(url, context);
     },
   });
-  const cartMod = await import(`../src/shop-cart.ts?pilot=${Date.now()}`);
+  const cleanup = () => {
+    hooks.deregister();
+    delete globalThis.__pilotCartStore;
+  };
+  let cartMod;
+  try {
+    cartMod = await import(`../src/shop-cart.ts?pilot=${Date.now()}`);
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
   const shopA = { merchantId: 1, merchantName: 'Alpha Bakery', city: 'tulkarm', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 0 };
   const shopB = { merchantId: 2, merchantName: 'Beta Market', city: 'tulkarm', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 0 };
   const item1 = { id: 11, section: 'Main', nameAr: 'خبز', nameEn: 'Bread', priceAgorot: 1500, byWeight: false, available: true };
   const item2 = { id: 22, section: 'Main', nameAr: 'جبنة', nameEn: 'Cheese', priceAgorot: 2500, byWeight: false, available: true };
   const legacyCart = { ...shopA, lines: [{ itemId: 11, nameAr: 'خبز', nameEn: 'Bread', unitAgorot: 1500, byWeight: false, qtyMilli: 1000, policy: 'ask_first' }] };
-  const cleanup = () => {
-    hooks.deregister();
-    delete globalThis.__pilotCartStore;
-  };
   return { cartMod, store, shopA, shopB, item1, item2, legacyCart, cleanup };
 }
 

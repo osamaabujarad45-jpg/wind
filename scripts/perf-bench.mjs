@@ -415,14 +415,12 @@ async function freePort() {
 }
 
 async function handleWatcherAnswer({ answer, trip, since, sentAt, state }) {
-  if (answer?.status !== 200) {
-    state.statuses['live watch'] = (state.statuses['live watch'] ?? 0) + 1;
+  const fix = answer?.status === 200 ? answer.json().driverLocation : null;
+  if (!fix || !(fix.updatedAt > since)) {
     await delay(2_000);
-    return since;
-  }
-  const fix = answer.json().driverLocation;
-  if (!fix || fix.updatedAt <= since) {
-    await delay(2_000);
+    if (answer?.status !== 200) {
+      state.statuses['live watch'] = (state.statuses['live watch'] ?? 0) + 1;
+    }
     return since;
   }
   if (since && sentAt.has(trip)) state.waits.push(performance.now() - sentAt.get(trip));

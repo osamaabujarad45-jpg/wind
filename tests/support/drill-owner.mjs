@@ -473,15 +473,16 @@ export function createDrillOwner({
     return result.stderr || result.stdout || result.error?.message || 'unknown error';
   }
 
-  function runDockerCreate({ resourceKind, args }) {
+  function runDockerCreate({ resourceKind, args, state }) {
     const command = resourceKind === 'network' ? 'docker network create' : 'docker run';
     const result = docker(...args);
+    state.result = result;
     if (didCommandFail(result)) {
       throw new Error(`${command} failed (${result.signal ?? result.status}): ${result.stderr || result.stdout || result.error?.message}`);
     }
     const id = result.stdout.trim();
     assert.match(id, /^[0-9a-f]{12,64}$/i, `unexpected ${resourceKind} id from docker`);
-    return { result, id };
+    return id;
   }
 
   function reconcileCreateFailure({ error, result, pending, name }) {
@@ -502,13 +503,11 @@ export function createDrillOwner({
     const record = { name };
     pending.set(name, record);
     persistManifest();
-    let result;
+    const state = { result: undefined };
     try {
-      const created = runDockerCreate({ resourceKind, args });
-      result = created.result;
-      record.id = created.id;
+      record.id = runDockerCreate({ resourceKind, args, state });
     } catch (error) {
-      reconcileCreateFailure({ error, result, pending, name });
+      reconcileCreateFailure({ error, result: state.result, pending, name });
     }
     persistManifest();
     verify(record);

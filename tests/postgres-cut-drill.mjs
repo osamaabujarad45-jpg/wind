@@ -96,14 +96,22 @@ async function attestDatabase(db) {
 
 class RecoveryFailure extends Error {}
 
+async function connectProbe(probe) {
+  try {
+    await probe.connect();
+    return { connected: true, error: null };
+  } catch (error) {
+    return { connected: false, error };
+  }
+}
+
 async function probePostgresOnce() {
   const probe = new pg.Client({ connectionString, connectionTimeoutMillis: 1_000, query_timeout: 3_000 });
   try {
-    await probe.connect();
+    const { connected, error } = await connectProbe(probe);
+    if (!connected) return { version: null, error };
     const version = (await verifyPostgresDestination(probe, connectionString, fixture)).serverVersion;
     return { version, error: null };
-  } catch (error) {
-    return { version: null, error };
   } finally {
     await probe.end();
   }
@@ -429,7 +437,7 @@ async function withWriters(journeys, trigger, onRefusal) {
   check();
 }
 
-async function bootPostgresFixture({ container, apiDbName }) {
+async function bootPostgresFixture({ container, apiDbName, onApi }) {
   await delay(4_000); // the image restarts its server once after creating the database
   fixture = guardFor(container);
   const version = await answering(container);
@@ -439,6 +447,7 @@ async function bootPostgresFixture({ container, apiDbName }) {
   await attestDatabase(database);
   await initializePostgres(database, schema);
   const api = await startApi(apiDbName);
+  onApi(api);
   const call = moneyClient(api);
   const { admin, pairs } = await seedPeople(database, 8);
   const journeys = pairs.map(pair => journey({ beforeSend: owner.assertRunning, base: () => api.base, admin, ...pair }));
@@ -531,9 +540,11 @@ async function runDurable(cutTool, useLoop) {
   try {
     if (useLoop) disk = createLoopDisk(cutTool, 'durable');
     container = owner.createContainer(containerName, buildDurableDockerArgs({ disk, useLoop }));
-    const booted = await bootPostgresFixture({ container, apiDbName: 'unused.db' });
-    api = booted.api;
-    const { version, call, admin, journeys } = booted;
+    const { version, call, admin, journeys } = await bootPostgresFixture({
+      container,
+      apiDbName: 'unused.db',
+      onApi: started => { api = started; },
+    });
     assert.equal((await database.one('SHOW synchronous_commit')).synchronous_commit, 'on');
     assert.equal((await database.one('SHOW fsync')).fsync, 'on');
     let moneyBefore = await assertMoneyConsistent({ db: database, call, adminToken: admin.token, journeys, before: null, label: 'initial' });
@@ -635,9 +646,11 @@ async function runControl(cutTool) {
       '-e', 'PGDATA=/cut/pg/data', '-v', `${disk.root}:/cut`, '-p', `127.0.0.1:${port}:5432`, image,
       '-c', `cluster_name=${owner.runId}`, '-c', 'fsync=off', '-c', 'synchronous_commit=on', '-c', 'checkpoint_timeout=5min', '-c', 'max_wal_size=256MB',
     ]);
-    const booted = await bootPostgresFixture({ container, apiDbName: 'unused-control.db' });
-    api = booted.api;
-    const { call, admin, journeys } = booted;
+    const { call, admin, journeys } = await bootPostgresFixture({
+      container,
+      apiDbName: 'unused-control.db',
+      onApi: started => { api = started; },
+    });
     const { baselineWrites, controlMoneyBefore } = await seedControlBaseline({ journeys, call, adminToken: admin.token, disk });
     const step = 'control-fsync-off', identity = cutIdentity(disk.mountRecord);
     const { cutReceipt, since } = await executeControlCut({ cutTool, disk, container, journeys, baselineWrites, step });
