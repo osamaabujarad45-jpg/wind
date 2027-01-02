@@ -165,14 +165,16 @@ const trimTrailingSpace = (value: unknown) => ['case', ['>', ['length', value], 
   ['case', ['==', ['slice', value, ['-', ['length', value], 1]], ' '], ['slice', value, 0, ['-', ['length', value], 1]], value], value];
 export const firstSemicolonPart = (expr: unknown) => ['let', 's', ['to-string', expr],
   ['let', 'i', ['index-of', ';', ['var', 's']], ['let', 'part', ['case', ['>=', ['var', 'i'], 0], ['slice', ['var', 's'], 0, ['var', 'i']], ['var', 's']], trimTrailingSpace(['var', 'part'])]]];
-const first = (field: string) => ['case', ['has', field], firstSemicolonPart(['get', field]), ['get', '__wind_missing_name']];
 const localName = ['let', 'n', firstSemicolonPart(['get', 'name']),
   ['case', hasLetter(HEBREW_LETTERS), '', ['var', 'n']]];
 const arabicName = ['let', 'n', firstSemicolonPart(['get', 'name']),
   ['case', hasLetter(HEBREW_LETTERS), '', hasLetter(ARABIC_LETTERS), ['var', 'n'], '']];
 export const labelField = (language: 'ar' | 'en') => language === 'ar'
-  ? ['coalesce', first('name:ar'), arabicName]
-  : ['coalesce', first('name:en'), first('name:latin'), localName];
+  ? ['case', ['!=', ['get', 'name:ar'], null], firstSemicolonPart(['get', 'name:ar']), arabicName]
+  : ['case',
+    ['!=', ['get', 'name:en'], null], firstSemicolonPart(['get', 'name:en']),
+    ['!=', ['get', 'name:latin'], null], firstSemicolonPart(['get', 'name:latin']),
+    localName];
 
 /** "Less than N minutes" wording for a short estimate: N from the upper bound (3, 5 or 10), else null. Missing, negative or non-finite input gets no bucket. */
 export const etaBucket = (hiMinutes: number | null | undefined): 3 | 5 | 10 | null =>

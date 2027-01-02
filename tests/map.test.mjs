@@ -230,6 +230,7 @@ try {
     [{ name: 'رام الله;Ramallah' }, 'رام الله'],
     [{ name: 'البيرة ; Al-Bireh' }, 'البيرة'],
     [{ 'name:ar': 'نابلس ; Nablus' }, 'نابلس'],
+    [{ 'name:ar': null, name: 'رام الله' }, 'رام الله'],
   ];
   const englishCases = [
     [{}, ''],
@@ -240,6 +241,8 @@ try {
     [{ name: 'עוז ציון' }, ''],
     [{ name: 'رام الله' }, 'رام الله'],
     [{ 'name:en': 'Nablus', name: 'نابلس' }, 'Nablus'],
+    [{ 'name:en': null, 'name:latin': 'Bireh ; Al-Bireh', name: 'البيرة' }, 'Bireh'],
+    [{ 'name:en': null, 'name:latin': null, name: 'Ramallah' }, 'Ramallah'],
   ];
   const html = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');
   const expectedArabicLetters = [...Array.from({ length: 26 }, (_, i) => String.fromCharCode(0x621 + i)), ...Array.from({ length: 10 }, (_, i) => String.fromCharCode(0x641 + i))];
@@ -321,7 +324,7 @@ assert.ok(backtracks([[35.2, 32.0], [35.21, 32.0], [35.22, 32.0], [35.21, 32.0],
 assert.ok(!backtracks([[35.2, 32.0], [35.201, 32.0], [35.2, 32.0001], [35.19, 32.0]]), '~190 m loop: a U-turn, not a spur');
 assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   assert.equal(roadPath({ latitude: 31.90381, longitude: 35.20341 }, { latitude: 32.2211, longitude: 35.2544 }), '/route?from=31.904,35.203&to=32.22110,35.25440');
-  const local = labelField('en')[3];
+  const local = labelField('en')[5];
   assert.equal(local[0], 'let');
   assert.equal(local[1], 'n');
   assert.equal(local[2][0], 'let');
