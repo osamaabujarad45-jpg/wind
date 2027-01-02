@@ -50,6 +50,16 @@ const ledgerPath = join(dir, 'deletions.jsonl');
   assert.equal(phaseState.isPending({ id: 11, created_at: 3000 }), false);
   assert.equal(phaseState.isDeleted({ id: 11, created_at: 3000 }), false);
   assert.equal(phaseState.hasPending(), false);
+
+  // Monotonic deleted state: pending(A) -> pending(B) -> deleted(B) -> not_deleted(A) must stay deleted.
+  const monoLedger = join(dir, 'monotonic.jsonl');
+  recordDeletionEntry({ ledgerPath: monoLedger, entry: { type: 'pending', attemptId: 'att-a', userId: 12, createdAt: 4000, reason: 'self' } });
+  recordDeletionEntry({ ledgerPath: monoLedger, entry: { type: 'pending', attemptId: 'att-b', userId: 12, createdAt: 4000, reason: 'self' } });
+  recordDeletionEntry({ ledgerPath: monoLedger, entry: { type: 'deleted', attemptId: 'att-b', userId: 12, createdAt: 4000, reason: 'self' } });
+  recordDeletionEntry({ ledgerPath: monoLedger, entry: { type: 'not_deleted', attemptId: 'att-a', userId: 12, createdAt: 4000, reason: 'not_deleted' } });
+  const monoState = readDeletionLedgerState({ ledgerPath: monoLedger, logServerError: () => {} });
+  assert.equal(monoState.isDeleted({ id: 12, created_at: 4000 }), true, 'late not_deleted(A) must never downgrade confirmed deleted(B)');
+  assert.equal(monoState.hasPending(), false);
 }
 
 process.env.DB_PATH = dbPath;

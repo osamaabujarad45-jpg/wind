@@ -42,8 +42,7 @@ import { captainBookSql, captainTripPaySql } from './domain/shop-refund-books.ts
 import { serveMedia, deleteShopMedia } from './domain/shop-media.ts';
 import {
   cancelPendingDeletion, confirmPendingDeletion, findErasureHold, isDeletedUserRow, lockActiveCustomerForQuote,
-  recordDeletionEntry, recordDeletionIfMissing, recordPendingDeletion, replayDeletedAccounts,
-  resolveDeletionLedgerPath, scrubAccountData, scrubDeletedQuotesForDb,
+  recordPendingDeletion, replayDeletedAccounts, resolveDeletionLedgerPath, scrubAccountData, scrubDeletedQuotesForDb,
   type AccountErasureDeps, type DeletionEntry,
 } from './domain/account-erasure.ts';
 import { cashOwed, sumMinor } from './domain/money.ts';
@@ -2241,27 +2240,27 @@ async function auditAdminDeletion(userId: number, actorId: number | null, alread
 }
 
 function persistDeletionLedger(current: Row | undefined, userId: number, actorId: number | null, alreadyDeleted: boolean): DeletionEntry | undefined {
-  // Inside a PostgreSQL atomic() envelope, exec('COMMIT') only releases a savepoint:
-  // phase 1 durably fsyncs a 'pending' intent BEFORE savepoint release (failing the DB tx on disk/symlink error);
-  // phase 2 confirms 'deleted' on real commit or appends 'not_deleted' on definite rollback.
-  if (persistence.inEnvelope) {
-    const pending = recordPendingDeletion({ ledgerPath: deletionLedger, current, userId, actorId, alreadyDeleted, logServerError });
-    if (!pending) return undefined;
-    persistence.defer(() => confirmPendingDeletion({ ledgerPath: deletionLedger, pending }));
-    persistence.onRollback(() => cancelPendingDeletion({ ledgerPath: deletionLedger, pending }));
-    return undefined;
-  }
-  return recordDeletionIfMissing({ ledgerPath: deletionLedger, current, userId, actorId, alreadyDeleted, logServerError });
+  // Phase 1: always durably fsync a 'pending' intent BEFORE commit or savepoint release
+  // (failing the DB tx on disk/symlink errors). Phase 2 confirms 'deleted' only after real COMMIT,
+  // and writes 'not_deleted' only on a definite pre-commit rollback (never on ambiguous COMMIT loss).
+  const pending = recordPendingDeletion({ ledgerPath: deletionLedger, current, userId, actorId, alreadyDeleted, logServerError });
+  if (!pending || !persistence.inEnvelope) return pending;
+  persistence.defer(() => confirmPendingDeletion({ ledgerPath: deletionLedger, pending }));
+  persistence.onRollback(() => cancelPendingDeletion({ ledgerPath: deletionLedger, pending }));
+  return undefined;
 }
 
-function recordDeletionRollback(recorded: DeletionEntry | undefined) {
-  if (!recorded || recorded.reason === 'recorded_later') return;
-  try { recordDeletionEntry({ ledgerPath: deletionLedger, entry: { ...recorded, type: 'not_deleted', reason: 'not_deleted' } }); }
-  catch (e) { logServerError('deletion_ledger_failed', e); }
+function finalizePendingLedger(pending: DeletionEntry | undefined, committed: boolean) {
+  if (!pending) return;
+  try {
+    if (committed) confirmPendingDeletion({ ledgerPath: deletionLedger, pending });
+    else cancelPendingDeletion({ ledgerPath: deletionLedger, pending });
+  } catch (e) { logServerError('deletion_ledger_failed', e); }
 }
 
 export async function deleteAccount(user: User, actorId: number | null, proof?: { sessionHash: string; passwordHash?: string } & Partial<EntraProof>) {
-  let recorded: DeletionEntry | undefined;
+  let pending: DeletionEntry | undefined;
+  let committing = false;
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
     await phoneIdentity.serialize();
@@ -2281,13 +2280,15 @@ export async function deleteAccount(user: User, actorId: number | null, proof?: 
     if (!alreadyDeleted) await enforceEligibleDeletion(user.id, proof);
     await eraseAccount(user.id, current?.phone, actorId);
     await auditAdminDeletion(user.id, actorId, alreadyDeleted);
-    recorded = persistDeletionLedger(current, user.id, actorId, alreadyDeleted);
+    pending = persistDeletionLedger(current, user.id, actorId, alreadyDeleted);
+    committing = true;
     (await persistence.exec('COMMIT'));
   } catch (error) {
     (await persistence.exec('ROLLBACK'));
-    recordDeletionRollback(recorded);
+    if (!committing) finalizePendingLedger(pending, false);
     throw error;
   }
+  finalizePendingLedger(pending, true);
   corridorBoard.invalidate();
   return { ok: true };
 }

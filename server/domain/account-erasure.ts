@@ -263,8 +263,9 @@ function classifyLedgerEntry(parsed: Record<string, unknown>): LedgerEntryStatus
 }
 
 function shouldIgnoreStaleRollback(prev: LedgerEntryStatus | undefined, next: LedgerEntryStatus): boolean {
-  if (next.status !== 'not_deleted' || prev?.status !== 'pending') return false;
-  return Boolean(next.attemptId && prev.attemptId && next.attemptId !== prev.attemptId);
+  if (next.status !== 'not_deleted' || !prev) return false;
+  if (prev.status === 'deleted' && next.attemptId) return true;
+  return Boolean(prev.status === 'pending' && next.attemptId && prev.attemptId && next.attemptId !== prev.attemptId);
 }
 
 function applyLedgerLine(
