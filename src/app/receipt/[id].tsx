@@ -32,7 +32,7 @@ async function saveReceiptRating({ path, stars, err }: {
   }
 }
 
-async function confirmReceiptRating({ outcome, reload }: { outcome: RatingOutcome; reload: RatingConfig['reload'] }) {
+async function confirmReceiptRating({ outcome, reload }: { outcome: RatingOutcome; reload: () => Promise<unknown> }) {
   if (outcome.error !== undefined) { haptic.error(); return; }
   haptic.success();
   await reload();
