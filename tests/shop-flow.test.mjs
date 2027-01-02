@@ -357,6 +357,7 @@ try {
   assert.equal(job.id, order.id);
   assert.equal(job.shop.pickupCode, null);
   assert.equal(job.handoverCode, null);
+  assert.equal(job.pickupContact, null, 'the job board hides the shop phone');
 
   // ---- the captain accepts; codes stay hidden from them (§2.1a) ----
   order = await call(`/jobs/${order.id}/accept`, { token: captain.token, body: {} });
@@ -370,6 +371,14 @@ try {
   const captainView = () => call(`/orders/${order.id}`, { token: captain.token });
   order = await advance('assigned');
   assert.equal(order.status, 'at_pickup');
+  assert.deepEqual([order.pickupContact, order.contact], ['0599510002', '0599510003'], 'pickup exposes the shop phone separately');
+  await persistence.atomic({ purpose: 'test' }, () => persistence.run('UPDATE orders SET pickup_contact = NULL WHERE id = ?', order.id));
+  try {
+    const missingShopPhone = await captainView();
+    assert.deepEqual([missingShopPhone.pickupContact, missingShopPhone.contact], [null, '0599510003'], 'an active shop order never defaults its pickup phone to the customer');
+  } finally {
+    await persistence.atomic({ purpose: 'test' }, () => persistence.run('UPDATE orders SET pickup_contact = ? WHERE id = ?', '0599510002', order.id));
+  }
   await err(`/orders/${order.id}/advance`, { token: captain.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID() } }, 409, 'use_shop_handover');
 
   const pickup = handoverBody(pickupCode);
@@ -483,6 +492,9 @@ try {
   await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { commissionBps: 1500 } });
   order = await advance('in_transit', delivery);
   assert.equal(order.status, 'completed');
+  assert.deepEqual([order.pickupContact, order.contact], [null, '0599510003'], 'the captain loses the shop phone at completion');
+  const completedForCustomer = await call(`/orders/${order.id}`, { token: customer.token });
+  assert.equal(completedForCustomer.pickupContact, '0599510002', 'the owner still has the pickup phone during the contact window');
   assert.equal(Number((await one('SELECT COUNT(*) n FROM shop_seals WHERE order_id = ?', order.id)).n), 1);
   assert.equal(Number((await one('SELECT door_expected_cents d FROM orders WHERE id = ?', order.id)).d), due);
 

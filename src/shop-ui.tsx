@@ -461,6 +461,22 @@ function AcceptClock({ until }: { until: number }) {
   return <Txt variant="caption">{t.left === 0 ? c.shopAcceptExpired : `${fill(c.shopAcceptTimer, { t: ltr(t.text) })}. ${c.merchantAcceptTimeout}`}</Txt>;
 }
 
+function ShopPickupCall({ order }: { order: Order }) {
+  const { c, openLink } = useCopy();
+  const phone = order.pickupContact;
+  if (!phone || phone === order.contact) return null;
+  return <Button title={`${c.call} · ${isolate(order.shop!.merchantName)}`} icon="call-outline" variant="outline" onPress={() => openLink(`tel:${phone}`)} />;
+}
+
+function ShopHandoverWait({ order }: { order: Order }) {
+  const { c } = useCopy();
+  const problem = order.shop!.handoverException;
+  return <Card tone="muted">
+    <Txt>{problem ? fill(c.shopWaitFix, { problem: c[`handover_${problem}`] }) : c.shopWaitReady}</Txt>
+    <ShopPickupCall order={order} />
+  </Card>;
+}
+
 /** The captain at the shop (DLV-13): check the packages and bags, then enter the shop's code, or report what is wrong. */
 export function ShopHandover({ order, onChange, onReload }: { order: Order; onChange: (o: Order) => void; onReload: () => Promise<unknown> }) {
   const { c, language, err } = useCopy();
@@ -504,17 +520,18 @@ export function ShopHandover({ order, onChange, onReload }: { order: Order; onCh
     } catch (e) { setError(err(e)); if (e instanceof ApiError && e.status === 409) await onReload(); }
     finally { setBusy(''); }
   }
-  if (s.state !== 'ready') return <Card tone="muted"><Txt>{s.handoverException ? fill(c.shopWaitFix, { problem: c[`handover_${s.handoverException}`] }) : c.shopWaitReady}</Txt></Card>;
+  if (s.state !== 'ready') return <ShopHandoverWait order={order} />;
   const packages = s.packages ?? [];
   return <Card>
     <Section title={c.shopCollectTitle} />
     <Txt>{fill(c.shopPackages, { n: packages.length, sealed: packages.filter(p => p.sealed).length })}</Txt>
     {packages.filter(p => !p.sealed).map(p => <Txt key={p.no} variant="caption" style={{ marginTop: 2 }}>{fill(c.shopOpenBag, { n: p.no,
       items: s.lines.filter(l => p.lineIds.includes(l.id)).map(l => `${isolate(lineName(l, language))} ${qtyLabel(l.qtyMilli, l.byWeight, c)}`).join(listSep(language)) })}</Txt>)}
-    <Field label={c.shopPickupCode} value={code} onChangeText={t => { setCode(latinDigits(t).replace(/\D/g, '').slice(0, 4)); if (error) setError(''); }}
+    <Field label={c.shopPickupCode} value={code} onChangeText={t => { setCode(latinDigits(t).replace(/\D/g, '').slice(0, 4)); setError(''); }}
       keyboardType="number-pad" maxLength={4} error={!reporting ? error || undefined : undefined} />
     <Button title={c.shopCollected} icon="checkmark" loading={busy === 'ok'} disabled={code.length !== 4} reason={code.length !== 4 ? c.shopCodeNeeded : undefined}
       onPress={() => send({ result: 'ok' })} />
+    <ShopPickupCall order={order} />
     {reporting ? <>
       <Choices label={c.shopProblem} value={problem} onChange={setProblem} items={handoverExceptions.map(k => ({ key: k, label: c[`handover_${k}`] }))} />
       <Button title={c.shopReportProblem} variant="outline" loading={busy === 'exception'} disabled={!problem} hint={problem ? undefined : c.shopProblem} onPress={() => { if (problem) send({ result: 'exception', exception: problem }); }} />
@@ -542,6 +559,28 @@ export const sealsBody = (order: Order, value: Record<number, boolean>) =>
 /** Every sealed package has been marked intact or broken by the captain. */
 export const sealsReady = (order: Order, value: Record<number, boolean>) => (order.shop?.packages ?? []).filter(p => p.sealed).every(p => typeof value[p.no] === 'boolean');
 
+type ShopFault = 'merchant' | 'wind' | 'none';
+
+function ShopFaultFields({ order, busy, waits, onRecord }: {
+  order: Order; busy: string; waits?: string; onRecord: (fault: ShopFault) => void;
+}) {
+  const { c, rtl } = useCopy();
+  const [fault, setFault] = useState<ShopFault | ''>('');
+  const recorded = order.shop!.fault;
+  if (recorded) return <Txt variant="label">{fill(c.adminShopFaultIs, { f: c[`adminFault_${recorded}`] })}</Txt>;
+  const blocked = waits ?? (fault ? undefined : c.adminShopFault);
+  function record() {
+    if (blocked || !fault) return;
+    const code = ltr(orderCode(order.id)), qm = rtl ? '\u061F' : '?';
+    return confirm(`${c.adminShopRecordFault}: ${c[`adminFault_${fault}`]} · ${code}${qm}`, () => onRecord(fault), c.adminShopRecordFault, c.cancel);
+  }
+  return <>
+    <Txt variant="label">{c.adminShopFault}</Txt>
+    <Choices disabled={!!busy} label={c.adminShopFault} value={fault} onChange={setFault} items={(['merchant', 'wind', 'none'] as const).map(k => ({ key: k, label: c[`adminFault_${k}`] }))} />
+    <Button title={c.adminShopRecordFault} size="sm" disabled={!!blocked} hint={blocked} loading={busy === 'fault'} onPress={record} />
+  </>;
+}
+
 /** Support's shop actions on one order (DLV-13, DLV-22, DLV-23, DLV-25): a typed cancel with a note, the fault result,
  * unsellable credit, a refund, and the audited pickup-code reset. The server enforces when each is allowed. */
 export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o: Order) => void }) {
@@ -549,7 +588,6 @@ export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o
   const s = order.shop!;
   const [cancel, setCancel] = useState<CancelSelection>();
   const [note, setNote] = useState('');
-  const [fault, setFault] = useState<'merchant' | 'wind' | 'none'>('wind');
   const [line, setLine] = useState<string>(String(s.lines.find(l => !l.removed)?.id ?? ''));
   const refundable = s.fault && s.fault !== 'none' && order.status === 'completed';
   const [busy, setBusy] = useState('');
@@ -602,12 +640,8 @@ export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o
       </>}
     </>}
     {after && <>
-      <Txt variant="label">{s.fault ? fill(c.adminShopFaultIs, { f: c[`adminFault_${s.fault}`] }) : c.adminShopFault}</Txt>
-      {!s.fault && <>
-        <Choices disabled={!!busy} label={c.adminShopFault} value={fault} onChange={setFault} items={(['merchant', 'wind', 'none'] as const).map(k => ({ key: k, label: c[`adminFault_${k}`] }))} />
-        <Button title={c.adminShopRecordFault} size="sm" disabled={!!busy || !noteOk} hint={waits} loading={busy === 'fault'}
-          onPress={() => confirm(`${c.adminShopRecordFault}: ${c[`adminFault_${fault}`]} · ${code}${qm}`, () => act('fault', `/admin/orders/${order.id}/shop/fault`, { result: fault, note: note.trim() }), c.adminShopRecordFault, c.cancel)} />
-      </>}
+      <ShopFaultFields key={order.id} order={order} busy={busy} waits={waits}
+        onRecord={result => act('fault', `/admin/orders/${order.id}/shop/fault`, { result, note: note.trim() })} />
       {s.fault && s.fault !== 'merchant' && order.status !== 'completed' && <>
         <Choices disabled={!!busy} label={c.adminShopUnsellable} value={line} onChange={setLine} items={s.lines.filter(l => !l.removed).map(l => ({ key: String(l.id), label: lineName(l, language) }))} />
         <Button title={c.adminShopUnsellable} size="sm" variant="outline" disabled={!!busy || !noteOk || !line} hint={waits} loading={busy === 'unsellable'}

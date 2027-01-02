@@ -4,7 +4,7 @@ import { View } from 'react-native';
 import { api, useApi } from '../../api';
 import { MerchantDaysOff, MerchantHours, MerchantPrep, MerchantControls, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
 import { MerchantInsights } from '../../merchant-insights';
-import { isolate, type Merchant } from '../../model';
+import { isolate, ltr, type Merchant } from '../../model';
 import { PhotoField } from '../../photo-field';
 import { useSession } from '../../session';
 import { ShopCover } from '../../shop-pictures';
@@ -60,6 +60,24 @@ export default function ShopSettings() {
       </PlateRow>
       <PlateRow pad><Txt variant="label">{c.merchantPayoutMethod}</Txt><Txt variant="caption">{c.merchantPayoutOffice}</Txt></PlateRow>
     </Plate>
+    <MerchantTerms merchant={merchant} />
     {merchant.status !== 'pending' && <Plate><MerchantStatement {...statement} /></Plate>}
   </Screen>;
+}
+
+function MerchantTerms({ merchant }: { merchant: Merchant }) {
+  const { c, money } = useCopy();
+  const terms = [
+    { label: c.adminShopMin, value: money(merchant.minOrderAgorot / 100) },
+    { label: c.adminShopFee, value: money(merchant.deliveryFeeAgorot / 100) },
+  ];
+  if (merchant.serviceFeeAgorot > 0) terms.push({ label: c.adminShopService, value: money(merchant.serviceFeeAgorot / 100) });
+  if (merchant.commissionBps !== undefined) terms.push({ label: c.adminShopCommission, value: ltr(`${merchant.commissionBps / 100}%`) });
+  return <Plate><PlateRow pad>
+    <Txt variant="title" header>{c.adminShopTerms}</Txt>
+    {terms.map(({ label, value }) => <Row key={label} gap={space[3]} style={{ justifyContent: 'space-between', flexWrap: 'wrap', marginTop: space[2] }}>
+      <Txt variant="caption" style={{ flexShrink: 1 }}>{label.replace(/ \([₪%]\)$/, '')}</Txt>
+      <Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{value}</Txt>
+    </Row>)}
+  </PlateRow></Plate>;
 }

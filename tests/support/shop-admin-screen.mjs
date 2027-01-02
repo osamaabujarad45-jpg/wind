@@ -27,7 +27,7 @@ const source = [
   declarations('merchant-application.tsx'),
   declarations('use-shop-money.ts'),
   declarations('shop-money-recovery.tsx'),
-  declarations('shop-ui.tsx', ['ShopAdminPanel', 'shopCancelChoices', 'selectedShopCancel', 'ShopCancellationRequest', 'ShopRefundForm', 'useRefundFields', 'useRefundTotal']),
+  declarations('shop-ui.tsx', ['ShopAdminPanel', 'ShopFaultFields', 'shopCancelChoices', 'selectedShopCancel', 'ShopCancellationRequest', 'ShopRefundForm', 'useRefundFields', 'useRefundTotal']),
   declarations('app/admin/merchants.tsx', ['AdminMerchants', 'shopWarnings', 'legacyShopWarning', 'shopTermsAction', 'MerchantRow', 'useStatementRefresh', 'payoutRecorded', 'usePayoutDraft', 'PayoutForm', 'payoutRequirement']),
   declarations('app/admin/orders.tsx', ['AdminOrders']),
   'module.exports = { ShopAdminPanel, AdminMerchants, AdminOrders };',

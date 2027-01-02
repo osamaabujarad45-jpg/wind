@@ -30,7 +30,7 @@ const modules = {
   'expo-router': { router: {}, useFocusEffect() {}, useLocalSearchParams: () => ({}) },
   '../../session': { useSession: () => ({ me: { user: { id: 1 }, capabilities: { emailVerification: emailReady } } }) }, 'react-native': { FlatList, View: 'View', ScrollView: 'ScrollView' }, '../../model': model,
   '../../parts': { useFormat: () => ({ date: () => '', time: () => '' }) }, '../../phone/flow': { codeInput: raw => raw },
-  '../../captain-papers-card': { CaptainPapersCard: 'CaptainPapersCard' },
+  '../../captain-papers-card': { CaptainPapersCard: 'CaptainPapersCard', CaptainFacts: 'CaptainFacts' },
   '../../admin-layout': {
     useAdminColumns: () => false, AdminLine: 'AdminLine', AdminActions: 'AdminActions',
     AdminStatus: 'AdminStatus', AdminTabs: 'AdminTabs',
@@ -139,6 +139,26 @@ assert.deepEqual(scrolled, [0], 'a refused reset brings the error into view');
 assert.equal(all(render(), 'ErrorText', 'children', 'attestation_required').length, 1);
 assert.equal(note().value, written, 'and the note is kept to correct');
 console.log('Admin parcel recovery serializes the confirmation retry; the reset asks for a per-account note or the email check');
+
+const applicant = { ...user, permanentlyApprovedAt: null, plate: '7-4312-92',
+  captainCar: { make: 'Hyundai Accent', colour: 'Grey', year: 2019, seats: 4 },
+  captainApproval: { applicationId: 'a-1', revision: 1, state: 'under_review' } };
+const originalUsersApi = modules['../../api'].useApi;
+modules['../../api'].useApi = () => ({ data: [applicant], reload: async () => {} });
+try {
+  slots.length = 0;
+  for (const expanded of [false, true]) {
+    const tree = render();
+    assert.equal(rows(tree)[0].accessibilityState.expanded, expanded);
+    assert.ok(find(tree, en.permanentlyApprove));
+    assert.equal(all(tree, 'CaptainFacts', 'user', applicant).length, 1);
+    const captions = all(tree, 'Txt', 'variant', 'caption');
+    assert.equal(captions.filter(({ children }) => [children].flat().join('').includes(applicant.plate)).length, 1);
+    rows(tree)[0].onPress();
+  }
+} finally {
+  modules['../../api'].useApi = originalUsersApi;
+}
 
 // PAY-09 belongs to the buyer even when staff expand the captain row.
 for (const language of ['ar', 'en']) {

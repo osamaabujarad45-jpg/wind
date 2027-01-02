@@ -128,6 +128,11 @@ test('copy parity and screen wiring across merchant and customer store screens',
   assert.match(settings, /api\('\/merchant\/settings', \{ prepMinutes: minutes \}\)/);
 
   const merchantShop = read('src/app/merchant/shop.tsx');
+  assert.match(merchantShop, /<MerchantTerms merchant=\{merchant\} \/>/);
+  assert.match(merchantShop, /label: c\.adminShopMin, value: money\(merchant\.minOrderAgorot \/ 100\)/);
+  assert.match(merchantShop, /label: c\.adminShopFee, value: money\(merchant\.deliveryFeeAgorot \/ 100\)/);
+  assert.match(merchantShop, /if \(merchant\.serviceFeeAgorot > 0\).*label: c\.adminShopService, value: money\(merchant\.serviceFeeAgorot \/ 100\)/);
+  assert.match(merchantShop, /if \(merchant\.commissionBps !== undefined\).*label: c\.adminShopCommission, value: ltr\(`\$\{merchant\.commissionBps \/ 100\}%`\)/);
   assert.match(merchantShop, /<MerchantPrep merchant=\{merchant\} reload=\{reload\} open=\{open\.prep\}/);
   assert.match(hoursEditor, /<Choices/);
   assert.doesNotMatch(merchantShop, /<Txt[^>]*>\{isolate\(merchant\.name\)\}<\/Txt>/);

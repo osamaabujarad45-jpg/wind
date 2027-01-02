@@ -1,9 +1,11 @@
 // Actual ShopAdminPanel/JSX with delayed synthetic API replies. No order or money is sent.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import vm from 'node:vm';
+import ts from 'typescript';
 import { copy, fill } from '../src/copy.ts';
 import { isolate, orderCode } from '../src/model.ts';
-import { fixture, turn } from './support/shop-admin-screen.mjs';
+import { collect, declarations, fixture, hooks, turn } from './support/shop-admin-screen.mjs';
 
 const cases = [
   ['adminShopResetPickup','at_pickup'], ['adminShopRemoveLine','at_pickup'], ['adminShopCancel','at_pickup'],
@@ -36,6 +38,17 @@ for (const language of ['en','ar']) for (const [action,status,fault] of cases) f
   test(language+' '+action+' holds edits until '+(ok?'success':'failure'), async () => {
     const job=await fixture(language,status,fault), field=key=>job.find('Field',key);
     field('adminNote').onChangeText('Initial QA statement');
+    if (action === 'adminShopRecordFault') {
+      job.render();
+      assert.equal(job.find('Choices', 'adminShopFault').value, '');
+      const button = job.find('Button', action);
+      assert.equal(button.disabled, true);
+      assert.equal(button.hint, copy[language].adminShopFault);
+      button.onPress();
+      assert.equal(job.asked.length, 0);
+      assert.equal(job.requests.length, 0);
+      job.find('Choices', 'adminShopFault').onChange('merchant');
+    }
     if (status === 'at_pickup') job.find('Choices','adminShopCancelWhy').onChange('operational');
     if (action === 'adminShopRecordRefund') field('adminShopRefund').onChangeText('5.00');
     job.render();
@@ -46,6 +59,7 @@ for (const language of ['en','ar']) for (const [action,status,fault] of cases) f
     if (action === 'adminShopRecordRefund') assert.ok(job.asked[0].message.includes('₪5'),'a refund names its amount');
     assert.equal(job.asked[0].no,copy[language].cancel);
     assert.equal(job.requests.length,1); assert.equal(job.find('Button',action).loading,true);
+    if (action === 'adminShopRecordFault') assert.equal(job.requests[0].body.result, 'merchant');
     for (const el of job.values) {
       if (el.type === 'Button') assert.ok(el.props.loading || el.props.disabled, 'no available-looking silent action');
       if (el.type === 'Field' || el.type === 'Choices') assert.ok(el.props.disabled, 'a pending request may not discard new input');
@@ -63,6 +77,44 @@ for (const language of ['en','ar']) for (const [action,status,fault] of cases) f
     assert.ok(!field('adminNote').disabled);
     assert.equal(field('adminNote').value, ok ? '' : 'Initial QA statement');
     if (!ok) assert.ok(!job.find('Button',action).disabled, 'a failed request can be retried');
+  });
+}
+
+const handoverScript = new vm.Script(ts.transpileModule(
+  declarations('shop-ui.tsx', ['ShopHandover', 'ShopHandoverWait', 'ShopPickupCall']) + '\nmodule.exports = ShopHandover;',
+  { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } },
+).outputText);
+
+function shopCallFixture(language, state) {
+  const c = copy[language], opened = [], module = { exports: null }, react = hooks(() => {});
+  const primitives = ['Button', 'Card', 'Choices', 'ErrorText', 'Field', 'Section', 'Txt'];
+  handoverScript.runInNewContext({
+    module, ...react, fill, isolate, handoverExceptions: [], useOnce: () => run => run(),
+    ...Object.fromEntries(primitives.map(name => [name, name])),
+    React: { Fragment: 'Fragment', createElement: (type, props, ...children) => ({ type, props, children }) },
+    useCopy: () => ({ c, language, openLink: url => opened.push(url) }),
+  });
+  const shop = { state, merchantName: 'مخبز الريحان', packages: [], lines: [] };
+  const customerPhone = '0599000001';
+  return { opened, shop, customerPhone, buttons(pickupContact) {
+    const elements = [];
+    react.reset();
+    collect(module.exports({ order: { id: 45, shop, contact: customerPhone, pickupContact } }), elements);
+    return elements.filter(({ type, props }) => type === 'Button' && props.icon === 'call-outline').map(({ props }) => props);
+  } };
+}
+
+for (const language of ['ar', 'en']) for (const state of ['ready', 'preparing']) {
+  test(`${language} pickup calls the shop while ${state}`, () => {
+    const { opened, shop, customerPhone, buttons } = shopCallFixture(language, state);
+    const phone = '0599000300';
+    const available = buttons(phone);
+    assert.equal(available.length, 1);
+    assert.equal(available[0].title, `${copy[language].call} · ${isolate(shop.merchantName)}`);
+    available[0].onPress();
+    assert.deepEqual(opened, [`tel:${phone}`]);
+    assert.equal(buttons(null).length, 0);
+    assert.equal(buttons(customerPhone).length, 0);
   });
 }
 

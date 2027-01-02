@@ -41,6 +41,33 @@ function CashReview({ note, disabled, loading, onChange, onReview }: CashReviewP
   </Card>;
 }
 
+function ApprovalVehicle({ user, plateLabel }: { user: User; plateLabel: string }) {
+  return <>
+    {!!user.plate && <Txt variant="caption" selectable>{plateLabel} · {ltr(user.plate)}</Txt>}
+    <CaptainFacts user={user} />
+  </>;
+}
+
+type CaptainApprovalActionProps = {
+  user: User;
+  expanded: boolean;
+  busy: number | null;
+  profiles?: boolean;
+  onApprove: (body: object) => void;
+};
+
+function CaptainApprovalAction({ user, expanded, busy, profiles, onApprove }: CaptainApprovalActionProps) {
+  const { c } = useCopy();
+  const approval = user.captainApproval;
+  if (!approval && (profiles || user.role !== 'driver' || user.permanentlyApprovedAt)) return null;
+  const body = approval ? { expectedApplicationId: approval.applicationId, expectedRevision: approval.revision, expectedState: approval.state } : {};
+  return <>
+    {approval && !expanded && <View style={{ gap: 4 }}><ApprovalVehicle user={user} plateLabel={c.plate} /></View>}
+    <Button title={c.permanentlyApprove} size="sm" icon="checkmark-circle-outline" loading={busy === user.id} disabled={busy !== null} reason={c.wait_busy} label={`${c.permanentlyApprove}: ${user.name}`}
+      onPress={() => confirm(fill(c.approvalConfirm, { name: isolate(user.name) }), () => onApprove(body), c.approve, c.cancel, false)} />
+  </>;
+}
+
 export default function Users() {
   const { palette } = useTheme();
   const columns = useAdminColumns();
@@ -192,8 +219,7 @@ export default function Users() {
           {openId === user.id && <View style={{ gap: 4 }}>
             <Txt variant="caption" selectable>{user.phone ? `${ltr(user.phone)} · ` : ''}{c.phone} · {user.phoneVerifiedAt ? c.verified : c.unverified}</Txt>
             {!!user.email && <Txt variant="caption" selectable>{ltr(user.email)} · {user.emailVerifiedAt ? c.verified : c.unverified}</Txt>}
-            {!!user.plate && <Txt variant="caption" selectable>{c.plate} · {ltr(user.plate)}</Txt>}
-            <CaptainFacts user={user} />
+            <ApprovalVehicle user={user} plateLabel={c.plate} />
             {shopReview.data?.paused && <CashReview note={cashNoteFor(user)} disabled={busy !== null} loading={busy === user.id}
               onChange={text => setCashNote({ id: user.id, text })}
               onReview={note => { void action(user, '/shop-review', { note }); }} />}
@@ -213,10 +239,8 @@ export default function Users() {
               </>}
           </View>}
           {user.role !== 'admin' && (openId === user.id || !!user.captainApproval || user.role === 'driver' && !user.permanentlyApprovedAt) && <View style={{ gap: 8 }}>
-            {/* only drivers wait on approval (server needActive); on a customer it was the loudest button doing nothing */}
-            {(user.captainApproval || !me?.capabilities?.accountProfiles && user.role === 'driver' && !user.permanentlyApprovedAt) && <Button title={c.permanentlyApprove} size="sm" icon="checkmark-circle-outline" loading={busy === user.id} disabled={busy !== null} reason={c.wait_busy} label={`${c.permanentlyApprove}: ${user.name}`}
-              onPress={() => confirm(fill(c.approvalConfirm, { name: isolate(user.name) }), () => action(user, '/approve', user.captainApproval
-                ? { expectedApplicationId: user.captainApproval.applicationId, expectedRevision: user.captainApproval.revision, expectedState: user.captainApproval.state } : {}), c.approve, c.cancel, false)} />}
+            <CaptainApprovalAction user={user} expanded={openId === user.id} busy={busy} profiles={me?.capabilities?.accountProfiles}
+              onApprove={body => action(user, '/approve', body)} />
             {openId === user.id && <><AdminActions>
               <Button title={c.editUser} label={`${c.editUser}: ${user.name}`} size="sm" variant="outline" disabled={busy !== null} reason={c.wait_busy} onPress={() => setEditing({ id: user.id, name: user.name, email: user.email ?? '', phone: user.phone, role: user.role as 'customer' | 'driver', vehicle: user.vehicle ?? 'car', plate: user.plate ?? '' })} />
               <Button title={user.status === 'blocked' ? c.unblock : c.block} label={`${user.status === 'blocked' ? c.unblock : c.block}: ${user.name}`} size="sm" variant={user.status === 'blocked' ? 'soft' : 'danger'} disabled={busy !== null} reason={c.wait_busy}
