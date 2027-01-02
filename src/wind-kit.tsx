@@ -76,7 +76,7 @@ export function MapChip({ icon, label, onPress, leading, accessibilityLabel }: {
 export function QuickChips({ items, onPress }: { items: { key: string; label: string; icon: IconName; saved: boolean; accessibilityLabel?: string }[]; onPress: (item: { key: string; saved: boolean }) => void }) {
   const { palette } = useTheme();
   const { row } = useCopy();
-  return <View style={{ flexDirection: row, gap: space[2], height: sizes.control }} accessibilityRole="toolbar">
+  return <View style={{ flexDirection: row, gap: space[2], minHeight: sizes.control }} accessibilityRole="toolbar">
     {items.map(item => <Press key={item.key} onPress={() => onPress(item)} accessibilityLabel={item.accessibilityLabel ?? item.label}
       containerStyle={item.key === 'other' ? { width: sizes.control } : { flex: 1 }}
       style={{ minHeight: sizes.control, width: item.key === 'other' ? sizes.control : undefined, flex: item.key === 'other' ? undefined : 1, borderRadius: radius.md, borderWidth: 1, borderColor: palette.field, backgroundColor: palette.card, paddingHorizontal: space[2], flexDirection: row, alignItems: 'center', justifyContent: 'center', gap: space[1] }}>

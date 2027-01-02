@@ -7,6 +7,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { API_URL } from './api';
 import { useGuide } from './guides';
 import { useReducedMotion } from './motion';
+import { useModalA11y } from './use-modal-a11y';
 import { Button, iconSize, Press, Row, Txt, useCopy, type IconName } from './ui';
 import { themedStyles, useTheme } from './theme-context';
 
@@ -64,6 +65,7 @@ export function IosInstallSheet({ visible, onClose }: { visible: boolean; onClos
   const styles = useStyles();
   const still = useReducedMotion();
   const insets = useSafeAreaInsets();
+  useModalA11y(visible, onClose);
   return <Modal visible={visible} transparent animationType={still ? 'none' : 'slide'} onRequestClose={onClose}>
     <View style={[styles.modalRoot, { paddingLeft: insets.left, paddingRight: insets.right }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={c.close} onPress={onClose} style={[StyleSheet.absoluteFill, styles.scrim]} />

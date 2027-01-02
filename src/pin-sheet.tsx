@@ -13,6 +13,7 @@ import { reverseKey, reversePlace } from './reverse-place';
 import { PinMap, usePinZoom } from './route-map';
 import { Button, fill, IconButton, Txt, useCopy } from './ui';
 import { useReducedMotion } from './motion';
+import { useModalA11y } from './use-modal-a11y';
 import { useTextScale } from './use-text-scale';
 import { mapReadyMs } from './runtime-config';
 import { layers, sheet, sizes, space } from './theme';
@@ -39,6 +40,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   const styles = useStyles();
   const { c, language, rtl, row } = useCopy();
   const still = useReducedMotion();
+  useModalA11y(true, onClose);
   const { height, width } = usePinViewport();
   const fontScale = useTextScale();
   const safe = useSafeAreaInsets();
@@ -148,7 +150,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
     dragged.current = true; request.current?.abort(); cameraTarget.current = null; setPositioning('gesture'); setLocating(false); setLocationError('');
   };
   return <Modal visible transparent animationType={still ? 'none' : 'slide'} onRequestClose={onClose}>
-    <View style={styles.frame} accessibilityViewIsModal>
+    <View style={styles.frame} accessibilityViewIsModal aria-modal>
       {/* The map mounts at once and fills the entire screen; no bottom slide covers it. */}
       <View style={StyleSheet.absoluteFill}>
         <PinMap fill height={height} center={point} zoom={zoom} aerial={aerial} onAerialFallback={aerialFallback} onCredits={setCreditsOpen} insets={{ top: topHeight, bottom: pinFloat, left: safe?.left, right: safe?.right }} onZoom={next => setZoom(Math.max(ZOOM.min, Math.min(ZOOM.max, next)))}

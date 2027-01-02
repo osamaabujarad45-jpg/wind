@@ -509,4 +509,32 @@ assert.equal(holdClock(0, 24 * H, 6 * H).total, 0.75, 'the meter is the share of
 const zero = holdClock(5 * H, 5 * H, 4 * H);
 assert.ok(zero.total === 1 && zero.left?.unit === 'h' && Number.isFinite(zero.left.n), 'receivedAt == until: no division by zero, no NaN');
 
+// Ticket #36: assistive operation, modal focus return / Escape / Back / aria-modal, reduced motion on modals,
+// non-clipping QuickChips height at 200% text, Section keyboard focus ring, and Field aria-invalid.
+const modalA11ySource = fs.readFileSync(path.join(srcDir, 'use-modal-a11y.ts'), 'utf8');
+assert.ok(
+  modalA11ySource.includes("event.key === 'Escape'") &&
+  modalA11ySource.includes('document.activeElement') &&
+  modalA11ySource.includes('previous?.isConnected') &&
+  modalA11ySource.includes('previous.focus({ preventScroll: true })'),
+  'use-modal-a11y.ts handles Escape, saves activeElement, and restores focus when connected',
+);
+let modalCount = 0;
+for (const file of files) {
+  const source = code(fs.readFileSync(file, 'utf8'));
+  if (!/<Modal\b/.test(source)) continue;
+  modalCount++;
+  const rel = where(file);
+  assert.ok(source.includes('useModalA11y('), `${rel} uses useModalA11y for Escape close and web focus return`);
+  assert.ok(/animationType=\{still \? 'none' :/.test(source), `${rel} disables Modal animation under reduced motion`);
+  assert.ok(source.includes('onRequestClose='), `${rel} handles Android hardware Back via onRequestClose`);
+  assert.ok(source.includes('accessibilityViewIsModal') && source.includes('aria-modal'), `${rel} marks Modal content as modal for native and web screen readers`);
+}
+assert.ok(modalCount >= 5, `all shared Modal components were audited (${modalCount})`);
+const quickChipsSection = kitSource.slice(kitSource.indexOf('export function QuickChips'), kitSource.indexOf('export const lineArt'));
+assert.ok(quickChipsSection.includes('minHeight: sizes.control') && !/\bheight:\s*sizes\.control\b/.test(quickChipsSection), 'QuickChips uses minHeight so 200% text never clips');
+const sectionBlock = uiSource.slice(uiSource.indexOf('export function Section('), uiSource.indexOf('export function Card('));
+assert.ok(sectionBlock.includes('focusRing(colors.focus)') && sectionBlock.includes('webNoOutline'), 'Section trailing action shows the Wind keyboard focus ring');
+assert.ok(uiSource.includes('aria-invalid={!!error}'), 'Field exposes aria-invalid on TextInput for web screen readers');
+
 console.log('design rtl and motion ok');

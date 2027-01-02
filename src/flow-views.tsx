@@ -1,12 +1,13 @@
 // Wind 4 flow views (Group 6): D-Problem, D-NoShow, O-Cancel, and D-Call.
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Modal, Platform, StyleSheet, View } from 'react-native';
+import { useState } from 'react';
+import { ActivityIndicator, Modal, StyleSheet, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { cancelReasonsFor, type CancelReasonKey } from './cancel-reasons';
 import { aloud, crowKm, isolate, ltr, orderCode, type Order } from './model';
 import { kmLabel } from './map-math';
 import { useReducedMotion } from './motion';
+import { useModalA11y } from './use-modal-a11y';
 import { colors, palettes, radius, sizes, space } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 import { Avatar, Button, Card, fill, Press, Row, Txt, useCopy } from './ui';
@@ -247,12 +248,7 @@ export function TripCallModal({ visible, name, phone, onDial, onMessage, onClose
   const night = palettes.night;
   const party = name ? isolate(name) : c.customer;
   const still = useReducedMotion();
-  useEffect(() => {
-    if (Platform.OS !== 'web' || !visible) return;
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [onClose, visible]);
+  useModalA11y(visible, onClose);
 
   return <Modal visible={visible} transparent animationType={still ? 'none' : 'fade'} onRequestClose={onClose}>
     <View accessibilityViewIsModal aria-modal style={[styles.callBackdrop, { backgroundColor: night.paper }]}>

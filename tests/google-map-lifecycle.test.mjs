@@ -89,6 +89,7 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
     './runtime-config': { mapReadyMs: () => 20_000, effectiveRuntime: () => ({ values: { mapReadyTimeoutMs: 20_000 }, mapProviders: { initialMapProvider: 'baseline' } }), subscribeRuntime: () => () => {} },
     './client-diagnostics.ts': { clientDiagnostics: { record() {}, clear() {} } },
     './map-failures': require('../src/map-failures.ts'), './use-text-scale': { useTextScale: () => 1 },
+    './use-modal-a11y': { useModalA11y: () => {} },
   };
   Object.assign(modules, preferences.modules);
   const context = { exports: {}, require: name => modules[name] ?? require(name), process: { env: {} }, AbortController, Error,

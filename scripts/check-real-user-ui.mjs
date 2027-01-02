@@ -430,8 +430,14 @@ try {
     await withSession(lang, null, { onboarded: true }, async (page) => {
       await page.goto(webBase + '/auth', { waitUntil: 'domcontentloaded' });
       await checkInstallIcons(page);
-      await page.getByRole('button', { name: c.signIn, exact: true }).waitFor();
-      await page.getByLabel(c.identifier, { exact: true }).waitFor();
+      const signInBtn = page.getByRole('button', { name: c.signIn, exact: true });
+      const identifierInput = page.getByLabel(c.identifier, { exact: true });
+      await signInBtn.waitFor();
+      await identifierInput.waitFor();
+      assert.ok(await page.locator('[aria-live="polite"]').count() >= 1, `${lang} auth mounts polite AnnouncementRegion`);
+      assert.notEqual(await identifierInput.getAttribute('aria-invalid'), 'true', `${lang} valid auth input is not aria-invalid`);
+      const signInBox = await signInBtn.boundingBox();
+      assert.ok(signInBox && signInBox.width >= 44 && signInBox.height >= 44, `${lang} sign-in touch target >= 44px`);
       allReports.push(await auditPage(page, '00d-auth-signin', lang, { outDir, alwaysShot: true }));
       await page.getByRole('button', { name: c.signUp, exact: true }).click();
       await page.getByRole('button', { name: c.createAccount, exact: true }).waitFor();

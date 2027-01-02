@@ -362,10 +362,14 @@ export function Txt({ children, variant = 'body', style, center, numberOfLines, 
 
 // Section heading with an optional trailing link ("See all").
 export function Section({ title, action, onAction }: { title: string; action?: string; onAction?: () => void }) {
-  const { palette } = useTheme();
+  const { palette, colors } = useTheme();
+  const [focused, setFocused] = useState(false);
   return <Row style={{ justifyContent: 'space-between', marginTop: 6, marginBottom: 10 }}>
     <Txt variant="h2" header>{title}</Txt>
-    {action && onAction && <Pressable accessibilityRole="button" accessibilityLabel={aloud(action)} onPress={onAction} hitSlop={13}>
+    {action && onAction && <Pressable accessibilityRole="button" accessibilityLabel={aloud(action)} onPress={onAction} hitSlop={13}
+      onFocus={() => setFocused(isKeyboardFocus())} onBlur={() => setFocused(false)}
+      onPressIn={() => { if (!isKeyboardFocus()) setFocused(false); }}
+      style={[webNoOutline, focused && focusRing(colors.focus)]}>
       {/* label variant is ~18px tall; 13px slop each side brings the target to 44pt */}
       <Txt variant="label" style={{ color: palette.forest }}>{action}</Txt>
     </Pressable>}
@@ -714,7 +718,7 @@ export function Field({ label, value, onChangeText, onBlur, placeholder, hint, m
     </Pressable>}
     <View style={[styles.inputWrap, bare && styles.inputWrapBare, { flexDirection: row }, focused && styles.inputFocused, bare && focused && { paddingHorizontal: space[4] - 1 }, disabled && styles.inputDisabled, !!error && styles.inputError, multiline && !bare && { alignItems: 'flex-start' }, beside && { width: 112 }]}>
       {icon && <Ionicons name={icon} size={iconSize.md} color={error ? palette.error : palette.faint} style={multiline ? { marginTop: 13 } : undefined} />}
-      <TextInput ref={ref} maxFontSizeMultiplier={maxScale} accessibilityLabel={aloud(label)} accessibilityHint={aloud(error || hint)} aria-disabled={disabled} editable={!disabled} maxLength={maxLength} value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={disabled ? palette.secondary : palette.faint}
+      <TextInput ref={ref} maxFontSizeMultiplier={maxScale} accessibilityLabel={aloud(label)} accessibilityHint={aloud(error || hint)} aria-disabled={disabled} aria-invalid={!!error} editable={!disabled} maxLength={maxLength} value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={disabled ? palette.secondary : palette.faint}
         multiline={multiline} numberOfLines={bare ? (scale > wrapAbove ? 2 : 1) : undefined} keyboardType={keyboardType} secureTextEntry={secureTextEntry && !visible} autoComplete={autoComplete === 'password' ? 'current-password' : autoComplete} autoCorrect={secureTextEntry ? false : autoCorrect} textAlign={inputAlign}
         onSubmitEditing={onSubmitEditing} returnKeyType={returnKeyType ?? (onSubmitEditing ? 'go' : undefined)} onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); onBlur?.(); }}
         onContentSizeChange={multiline ? e => setTextHeight(Math.ceil(e.nativeEvent.contentSize.height)) : undefined}
