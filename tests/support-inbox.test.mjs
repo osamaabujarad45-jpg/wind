@@ -310,8 +310,16 @@ async function verifyDisputeAndInboxTicket51({ call, db, promote, remindSupport,
   assert.equal(reopenedRead.thread.orderId, caseOrder.id);
   assert.equal(reopenedRead.messages.length, 3);
 
+  await verifyDisputeDeadlineAndIdGuards({
+    call, db, say, admin, admin2, claimant, outsider, priced, caseOrder, otherOrder, caseThreadId, now, hour: HOUR,
+  });
+}
+
+async function verifyDisputeDeadlineAndIdGuards({
+  call, db, say, admin, admin2, claimant, outsider, priced, caseOrder, otherOrder, caseThreadId, now, hour,
+}) {
   // Order dispute race & actor retention + deadline, overflow ID & cross-order negative controls.
-  const DAY = 24 * HOUR;
+  const DAY = 24 * hour;
   await call('/orders/99999999999999999999/dispute', { token: claimant.token, body: { reason: 'Overflow order id check' }, expect: 404 });
   await call('/orders/abc/dispute', { token: claimant.token, body: { reason: 'Non-numeric order id check' }, expect: 404 });
   await call('/admin/disputes/99999999999999999999/resolve', { token: admin.token, body: { resolution: 'Overflow dispute id' }, expect: 404 });
