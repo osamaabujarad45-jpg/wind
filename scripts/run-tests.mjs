@@ -295,6 +295,7 @@ const suites = [
   "merchant-universal-ux.test.mjs",
   "merchant-offline-freshness.test.mjs",
   "ride-pricing.test.mjs",
+  "checkpoint-route-quote.test.mjs",
   "shop-pricing.test.mjs",
   "pricing-areas.test.mjs",
   "flow-views.test.mjs",
