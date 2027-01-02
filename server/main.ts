@@ -3377,7 +3377,74 @@ async function guardCaptainBooking(userId: number, service: Service, scheduledFo
   }
 }
 
-async function createOrder(user: User, body: Row, smart?: { price: number; km: number }, authorize?: () => Promise<User>, allowUnpinnedLocal = false) {
+type QuoteRouteHint = { from: Point; to: Point; line: [number, number][] | null; estimated: boolean };
+type OrderRouting = { price?: number; km?: number; quoteRoute?: QuoteRouteHint };
+const sameRoutePoint = (a: Point, b: Point) => a.latitude === b.latitude && a.longitude === b.longitude;
+const pointsMoved = (a: Point, b: Point) => Math.abs(a.latitude - b.latitude) > 1e-4 || Math.abs(a.longitude - b.longitude) > 1e-4;
+
+function matchesQuoteRoute(hint: QuoteRouteHint | undefined, from: Point, to: Point) {
+  if (!hint) return false;
+  return sameRoutePoint(hint.from, from) && sameRoutePoint(hint.to, to);
+}
+
+function fillQuotePin(pinned: Point | null, bodyValue: unknown, cityId: CityId, parcel: boolean) {
+  if (bodyValue == null) return pinned;
+  const supplied = bookedPoint(bodyValue, cityId);
+  if (!supplied) return pinned;
+  // A ride or load is priced by distance: a pin its quote never saw would redraw the route at the old fare
+  // (a 4 km city-centre quote booked as a 40 km trip). The app always quotes with its pins (release review, 18 Nov).
+  if (!pinned) {
+    if (!parcel) fail(409, 'itinerary_changed');
+    return supplied;
+  }
+  if (pointsMoved(supplied, pinned)) fail(409, 'itinerary_changed');
+  return pinned;
+}
+
+function resolveQuotePoints(quoted: Row, body: Row, pickupCity: CityId, dropoffCity: CityId) {
+  const parcel = quoted.service === 'parcel';
+  const pickupPoint = bookedPoint(quoted.pickup_lat == null ? null : { latitude: Number(quoted.pickup_lat), longitude: Number(quoted.pickup_lng) }, pickupCity);
+  const dropoffPoint = bookedPoint(quoted.dropoff_lat == null ? null : { latitude: Number(quoted.dropoff_lat), longitude: Number(quoted.dropoff_lng) }, dropoffCity);
+  const effPoint = fillQuotePin(pickupPoint, body.pickupPoint, pickupCity, parcel);
+  const effDropoffPoint = fillQuotePin(dropoffPoint, body.dropoffPoint, dropoffCity, parcel);
+  return { pickupPoint, dropoffPoint, effPoint, effDropoffPoint, effFrom: effPoint ?? city(pickupCity), effTo: effDropoffPoint ?? city(dropoffCity) };
+}
+
+function quoteReadyForRoute(quoted: Row | undefined, customerId: number) {
+  if (!quoted) return false;
+  if (Number(quoted.customer_id) !== customerId) return false;
+  if (!isServiceCity(quoted.pickup_city)) return false;
+  if (!isServiceCity(quoted.dropoff_city)) return false;
+  if (quoted.feasibility === 'infeasible') return false;
+  if (quoted.consumed_at != null) return false;
+  return Date.now() <= Number(quoted.expires_at);
+}
+
+function tryResolveQuotePoints(quoted: Row, input: Row) {
+  try {
+    const points = resolveQuotePoints(quoted, input, quoted.pickup_city as CityId, quoted.dropoff_city as CityId);
+    apartPins(points.effPoint, points.effDropoffPoint);
+    return points;
+  } catch { return undefined; }
+}
+
+async function precomputeQuoteRoute(user: User, input: Row): Promise<OrderRouting | undefined> {
+  if (!osrmUrl || input.quoteId == null) return undefined;
+  if (input.service === 'shop') return undefined;
+  const quoted = await fetchQuote(persistence, String(input.quoteId));
+  if (!quoteReadyForRoute(quoted, user.id)) return undefined;
+  const points = tryResolveQuotePoints(quoted!, input);
+  if (!points) return undefined;
+  let line: [number, number][] | null = null, estimated = true;
+  try {
+    const trip = await roadRoute(points.effFrom, points.effTo, null, await readCheckpointsForRouting());
+    line = trip.line;
+    estimated = false;
+  } catch { /* chord fallback below */ }
+  return { quoteRoute: { from: points.effFrom, to: points.effTo, line, estimated } };
+}
+
+async function createOrder(user: User, body: Row, smart?: OrderRouting, authorize?: () => Promise<User>, allowUnpinnedLocal = false) {
   // T21: the cap check and the insert share the caller's write transaction — every booking path enters
   // createOrder inside BEGIN IMMEDIATE (SQLite) or persistence.atomic (PostgreSQL), and PostgreSQL takes a
   // per-customer advisory lock so concurrent creates cannot slip past the count under READ COMMITTED.
@@ -3435,17 +3502,6 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
       return quoted || supplied;
     };
     const parcel = quoted.service === 'parcel';
-    const quotePoint = (lat: unknown, lng: unknown, id: CityId) => bookedPoint(lat == null ? null : { latitude: Number(lat), longitude: Number(lng) }, id);
-    const fillPoint = (quoted: Point | null, bodyValue: unknown, cityId: CityId) => {
-      if (bodyValue == null) return quoted;
-      const supplied = bookedPoint(bodyValue, cityId);
-      if (!supplied) return quoted;
-      // A ride or load is priced by distance: a pin its quote never saw would redraw the route at the old fare
-      // (a 4 km city-centre quote booked as a 40 km trip). The app always quotes with its pins (release review, 18 Nov).
-      if (!quoted && !parcel) fail(409, 'itinerary_changed');
-      if (quoted && (Math.abs(supplied.latitude - quoted.latitude) > 1e-4 || Math.abs(supplied.longitude - quoted.longitude) > 1e-4)) fail(409, 'itinerary_changed');
-      return quoted ?? supplied;
-    };
     // For fields that are optional in the price request, only check when the booking body provides them.
     if (body.service !== undefined && body.service !== quoted.service) fail(409, 'itinerary_changed');
     if (body.pickupCity !== undefined && body.pickupCity !== quoted.pickup_city) fail(409, 'itinerary_changed');
@@ -3463,9 +3519,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     const effPickupContact = fillPhone(quoted.pickup_contact, body.pickupContact);
     riderConsent(user, quoted.service, effContact, effPickupContact, body.riderConsent);
     // Added parcel pins can keep the immutable quote only within the same tariff category.
-    const pickupPoint = quotePoint(quoted.pickup_lat, quoted.pickup_lng, pickupCity), dropoffPoint = quotePoint(quoted.dropoff_lat, quoted.dropoff_lng, dropoffCity);
-    const effPoint = fillPoint(pickupPoint, body.pickupPoint, pickupCity);
-    const effDropoffPoint = fillPoint(dropoffPoint, body.dropoffPoint, dropoffCity);
+    const { pickupPoint, dropoffPoint, effPoint, effDropoffPoint, effFrom, effTo } = resolveQuotePoints(quoted, body, pickupCity, dropoffCity);
     apartPins(effPoint, effDropoffPoint);
     if (parcel) {
       // Ticket 11: compare the quote's recorded pricing category with the effective stops. A quote issued before
@@ -3482,9 +3536,12 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     const effRecipientName = effRecipientPhone ? fillText(quoted.recipient_name, body.recipientName, 60, false) : '';
     // Re-evaluate current prohibition on the same road geometry the quote used.
     // The straight chord cuts corners the road bends around (and vice versa).
-    const effFrom = effPoint ?? city(quoted.pickup_city as CityId), effTo = effDropoffPoint ?? city(quoted.dropoff_city as CityId);
+    const precomputed = smart?.quoteRoute;
     let bookingLine: [number, number][] | null = null, bookingEstimated = true;
-    if (osrmUrl) {
+    if (matchesQuoteRoute(precomputed, effFrom, effTo)) {
+      bookingLine = precomputed!.line;
+      bookingEstimated = precomputed!.estimated;
+    } else if (osrmUrl) {
       try {
         const trip = await roadRoute(effFrom, effTo, null, await readCheckpointsForRouting());
         bookingLine = trip.line;
@@ -3633,8 +3690,10 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
   needActive(user);
   if (body.promoCode != null) (await limit(identityKey('promo', user.id), 20, 60 * 60_000)); // no unlimited code guessing through booking
   const { requestId, commandExpiresAt, ...input } = body;
-  // Routing is async, so the recommendation is computed before the write transaction (SPEC-driver-offers.md).
-  const smart = async () => input.pricing === 'smart' ? await recommend(user, input) : undefined;
+  // Routing is async, so both smart recommendations and quote road geometry run before any write locks (SPEC-driver-offers.md).
+  const routeHint = async (): Promise<OrderRouting | undefined> => input.quoteId != null
+    ? await precomputeQuoteRoute(user, input)
+    : input.pricing === 'smart' ? await recommend(user, input) : undefined;
   // Quote-bound clients cannot supply an authoritative total; legacy quotedPrice remains supported.
   const validateQuote = async () => {
     if (input.quoteId == null) return;
@@ -3659,7 +3718,7 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
   if (requestId == null) {
     if (await intake.isPaused()) fail(503, 'intake_paused');
     await validateQuote();
-    const recommended = input.quoteId ? undefined : await smart();
+    const recommended = await routeHint();
     user = (await authorize());
     (await persistence.exec('BEGIN IMMEDIATE'));
     try {
@@ -3707,12 +3766,12 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
   if (done) return done;
   if (expired()) fail(409, 'booking_command_expired');
   if (await intake.isPaused()) fail(503, 'intake_paused');
-  let recommended: Awaited<ReturnType<typeof smart>>;
+  let recommended: OrderRouting | undefined;
   try {
     // A saved command still names its cities even when its old locked quote is expired or purged.
     if (input.service !== 'shop' && [input.pickupCity, input.dropoffCity].some(id => isCity(id) && !isServiceCity(id))) fail(400, 'invalid_city');
     await validateQuote();
-    recommended = input.quoteId ? undefined : await smart();
+    recommended = await routeHint();
   } catch (error) {
     if (error instanceof HttpError && isBookingRejection(error.message)) return recordRejection(error);
     throw error;
