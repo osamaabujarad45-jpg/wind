@@ -238,9 +238,9 @@ function verifyArchiveContent({ path, size }: ArchiveFile) {
     const header = readExact({ fd, position: 0, length: 127, message: 'Truncated PMTiles header' });
     verifyCoverage(header);
     const sections = verifyArchiveSections({ header, size });
-    const rawRoot = readExact({ fd, ...sections.root, message: 'Truncated PMTiles root directory' });
+    const rawRoot = readExact({ fd, position: sections.root.offset, length: sections.root.length, message: 'Truncated PMTiles root directory' });
     verifyRootDirectory({ block: { raw: rawRoot, compression: header[97] }, limits: sections.limits });
-    const rawMeta = readExact({ fd, ...sections.metadata, message: 'Truncated PMTiles metadata' });
+    const rawMeta = readExact({ fd, position: sections.metadata.offset, length: sections.metadata.length, message: 'Truncated PMTiles metadata' });
     const metadata = JSON.parse(decompressMetadata({ raw: rawMeta, compression: header[97] }).toString('utf8'));
     verifyOpenMapTilesMetadata(metadata);
   } finally { closeSync(fd); }

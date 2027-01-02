@@ -72,8 +72,11 @@ try {
   await assert.rejects(call('/orders', { token: driver.token }), /Test request failed/);
   offline = false;
   const recovered = await call(`/orders/${a.id}`, { token: driver.token });
+  assert.equal(recovered.id, a.id);
   assert.equal(recovered.status, 'completed');
-  assert.equal(recovered.recipientName, 'Huda');
+  // Completed orders redact recipientName for the driver (Ticket #13), while the sender keeps it.
+  assert.equal(recovered.recipientName, '');
+  assert.equal((await call(`/orders/${a.id}`, { token: sender.token })).recipientName, 'Huda');
   assert.equal(recovered.collected.cents, 2000);
   assert.deepEqual((await call(`/orders/${a.id}/advance`, { token: driver.token, body: completion })).collected, recovered.collected);
   // One write-once door-cash fact on the order, stamped with the first request: the replay added nothing.
