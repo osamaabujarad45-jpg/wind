@@ -18,8 +18,6 @@ type Guards = {
   limitKey: (userId: number) => string;
   /** The server's one contact rule (WIND_CONTACT_VERIFICATION_REQUIRED): the same gate as booking. */
   contactAllowed: (userId: number) => Promise<boolean>;
-  /** Runs an effect once the request's transaction has committed (persistence.defer). */
-  defer?: (effect: () => void) => void;
   /** Owns the SQLite write envelope when the request has no transaction already. */
   transaction?: Transaction;
 };
@@ -123,26 +121,19 @@ export function contributionDetail(row: ApprovedPlaceSuggestion, language: 'ar' 
     phone: row.phone || undefined, website: row.website || undefined, hours: row.hours || undefined, kind: row.kind };
 }
 
-// Search runs per keystroke: the approved overlay is read at most once a minute per process. A decision clears it and bumps the
-// generation, so a read that started before the decision cannot put the old list back.
-let approvedCache: { at: number; rows: ApprovedPlaceSuggestion[] } | null = null;
-let approvedGeneration = 0;
 /** Approved rows are deliberately independent from the private saved_places table.
  * The place index can call this helper to merge an approved runtime overlay. */
 export async function approvedPlaceSuggestions(guards: Pick<Guards, 'all'>, cityId?: CityId): Promise<ApprovedPlaceSuggestion[]> {
-  if (!cityId && approvedCache && Date.now() - approvedCache.at < 60_000) return approvedCache.rows;
-  const generation = approvedGeneration;
+  // Read current approval state so a moderator decision in another worker takes effect on the next search.
   const rows = await guards.all(`SELECT id, name_ar, name_en, city, note, lat, lng, phone, website, hours
     FROM place_suggestions WHERE status = 'approved' ${cityId ? 'AND city = ?' : ''} ORDER BY id`, ...(cityId ? [cityId] : []));
   // A legacy row is public only when its declared city and reusable coordinates agree; a bad import cannot mislabel a booking.
-  const mapped = rows.filter(row => isCity(row.city) && finite(Number(row.lat), 90) && finite(Number(row.lng), 180)
+  return rows.filter(row => isCity(row.city) && finite(Number(row.lat), 90) && finite(Number(row.lng), 180)
     && servedCity({ latitude: Number(row.lat), longitude: Number(row.lng) }) === row.city).map(row => ({
     id: Number(row.id), nameAr: String(row.name_ar), nameEn: String(row.name_en ?? ''), detail: String(row.note ?? ''), city: row.city as CityId,
     // A row approved before public-url.ts stored its typed address; it is served only if it meets today's rule, in its parsed form.
     latitude: Number(row.lat), longitude: Number(row.lng), phone: String(row.phone ?? ''), website: publicWebsite(String(row.website ?? '')), hours: String(row.hours ?? ''), kind: 'poi' as const,
   }));
-  if (!cityId && generation === approvedGeneration) approvedCache = { at: Date.now(), rows: mapped };
-  return mapped;
 }
 
 export function registerPlaceContributionRoutes(route: Register, guards: Guards): void {
@@ -212,11 +203,6 @@ export function registerPlaceContributionRoutes(route: Register, guards: Guards)
       const result = await guards.run(`UPDATE place_suggestions SET status = ?, reviewed_by = ?, review_reason = ?, reviewed_at = ?, approved_at = ?, updated_at = ?
         WHERE id = ? AND status = ?`, action === 'approve' ? 'approved' : 'hidden', user.id, reason, now, action === 'approve' ? now : current.approved_at ?? null, now, id, current.status);
       if (!Number(result.changes)) guards.fail(409, 'suggestion_changed');
-      // Now, so a read that starts during this decision is not cached; and after commit, so a read that saw the database
-      // before the commit (another pooled PostgreSQL connection) cannot keep the old list for a minute either.
-      const invalidate = () => { approvedCache = null; approvedGeneration += 1; };
-      invalidate();
-      guards.defer?.(invalidate);
       await guards.run(`INSERT INTO place_suggestion_audit (suggestion_id, actor_id, action, reason, created_at) VALUES (?, ?, ?, ?, ?)`, id, user.id, action, reason, now);
       const updated = await guards.one('SELECT * FROM place_suggestions WHERE id = ?', id) ?? guards.fail(500, 'server_error');
       return { suggestion: publicRow(updated) };

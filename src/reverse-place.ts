@@ -1,6 +1,5 @@
-// What is at a point (GET /api/places/reverse), for the pin panels and Place details. Answers are kept per ~11 m cell and
-// language (a small LRU), so dragging back over a spot, or reopening it, names it without a request; an aborted request
-// (the user dragged again, or left) never fills the cache.
+// What is at a point (GET /api/places/reverse), for the pin panels and Place details. Fallback labels are kept per ~11 m
+// cell and language. Public place records are read again whenever a pin is revisited so moderation takes effect.
 import { api } from './api';
 import type { Point } from './model';
 import type { EnrichedMapHit } from './place-detail';
@@ -28,7 +27,7 @@ export async function reversePlace(point: Point, language: string, signal?: Abor
   const known = cachedPlace(point, language);
   if (known) return known;
   const hit = await api<EnrichedMapHit>(`/places/reverse?at=${point.latitude.toFixed(6)},${point.longitude.toFixed(6)}&lang=${language}`, undefined, undefined, signal);
-  if (!signal?.aborted) rememberPlace(point, language, hit);
+  if (!signal?.aborted && !hit.placeKey) rememberPlace(point, language, hit);
   return hit;
 }
 

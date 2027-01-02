@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
-import { cities, samePlace } from '../src/model.ts';
+import { cities, city, crowKm, samePlace, servedCity } from '../src/model.ts';
 import { confirmPlace, mapChoices, pinCaption, placeAt, proposePlace, searchPlaces } from '../src/place-search.ts';
 
 const places = [
@@ -88,6 +88,23 @@ const nour = { name: 'صيدلية النور', latitude: 32.3104, longitude: 35
 assert.equal(samePlace(nour, { name: 'صيدليه النور', latitude: 32.311, longitude: 35.029 }), true, 'the same pharmacy, spelled with a plain ha, is one place');
 assert.equal(samePlace(nour, { ...nour, latitude: 31.9038, longitude: 35.2034 }), false, 'its namesake in Ramallah is another place');
 assert.equal(samePlace(nour, { name: 'مخبز الأمل', latitude: 32.3105, longitude: 35.0287 }), false, 'a different place next door stays');
+test('same-name entrances on opposite sides of a town boundary stay distinct offline', () => {
+  const ramallah = city('ramallah'), bireh = city('bireh');
+  const nearBoundary = (fraction) => ({
+    latitude: ramallah.latitude + fraction * (bireh.latitude - ramallah.latitude),
+    longitude: ramallah.longitude + fraction * (bireh.longitude - ramallah.longitude),
+  });
+  const west = nearBoundary(0.49), east = nearBoundary(0.51);
+  assert.equal(servedCity(west), 'ramallah');
+  assert.equal(servedCity(east), 'bireh');
+  assert.ok(crowKm(west, east) < 0.3);
+  assert.equal(samePlace({ ...west, name: 'بوابة النّور' }, { ...east, name: 'بوابه النور' }), false);
+  const saved = [
+    { id: 91, label: 'other', city: 'ramallah', note: 'بوابة النّور', point: west },
+    { id: 92, label: 'other', city: 'bireh', note: 'بوابه النور', point: east },
+  ];
+  assert.deepEqual(searchPlaces('بوابة، النور', saved, false).choices.map(hit => hit.saved?.point), [west, east]);
+});
 const sheet = readFileSync(new URL('../src/trip-search.tsx', import.meta.url), 'utf8');
 const filterSource = sheet.slice(sheet.indexOf('  const shownHits ='), sheet.indexOf('  const searchWider ='));
 assert.ok(filterSource && /wideHits\)\?\.map\(|\{wideHits\?\.map\(/.test(sheet), 'the search sheet renders filtered wider hits');
@@ -116,6 +133,21 @@ assert.equal(bare(pinCaption(pharmacy, 'صيدليه النور', 'en')), facts,
 const other = bare(pinCaption(pharmacy, 'Near the clock', 'en'));
 assert.ok(other.startsWith('صيدلية النور · ') && other.endsWith(facts), `another landmark: the caption names the mapped place, then its facts: ${other}`);
 const book = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8');
+test('revisiting an approved entrance reads its current reverse label', async () => {
+  const source = readFileSync(new URL('../src/reverse-place.ts', import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
+  const exports = {};
+  const active = { ...pin, name: 'East Entrance', detail: '', placeKey: 'coord:poi:east entrance:31.9038,35.2034', source: 'wind_verified' };
+  const fallback = { ...pin, name: 'Ramallah', detail: '' };
+  let response = active;
+  runInNewContext(outputText, { exports, require(id) {
+    assert.equal(id, './api');
+    return { api: async () => response };
+  } });
+  assert.equal(await exports.reversePlace(pin, 'en'), active);
+  response = fallback;
+  assert.equal(await exports.reversePlace(pin, 'en'), fallback);
+});
 // MAP-3: the pin panel keeps one height, so the caption always holds its one line (empty when
 // nothing is known) instead of appearing, wrapping and moving the pin.
 assert.ok(book.includes('const pinLine = pinCaption(pinLabel, pinNote, language);') && book.includes('<Txt variant="caption" numberOfLines={1}>{pinLine}</Txt>')
@@ -322,6 +354,7 @@ import test from 'node:test';
     out.push(node); walk(node.props?.children, out); return out;
   };
   const element = (type, props) => ({ type, props });
+  const plain = value => JSON.parse(JSON.stringify(value)); // route and event payloads originate in a VM realm
 
   const suggestMod = { exports: {} };
   runInNewContext(compile('app/place-suggest.tsx'), {
@@ -345,20 +378,22 @@ import test from 'node:test';
       longitude: String(tulkarmEntrance.longitude),
       name: ' \u200Fمدخل المستشفى\u202E ',
     });
-    assert.deepEqual(aligned, { city: 'tulkarm', point: tulkarmEntrance, nameAr: 'مدخل المستشفى' },
+    assert.deepEqual(plain(aligned), { city: 'tulkarm', point: tulkarmEntrance, nameAr: 'مدخل المستشفى' },
       'valid served pin aligns city to its actual town and strips invisible bidi marks');
 
     const inactive = buildPlaceSuggestionDraft({ city: 'gaza', latitude: '31.5017', longitude: '34.4668', name: 'Old Gate' });
-    assert.deepEqual(inactive, { city: 'ramallah', point: null, nameEn: 'Old Gate' },
+    assert.deepEqual(plain(inactive), { city: 'ramallah', point: null, nameEn: 'Old Gate' },
       'inactive city and Gaza coordinates are rejected instead of opening outside the served area');
 
     const outside = buildPlaceSuggestionDraft({ city: 'nablus', latitude: '32.0853', longitude: '34.7818', name: ['Al-Najah Gate', 'Ignored'] });
-    assert.deepEqual(outside, { city: 'nablus', point: null, nameEn: 'Al-Najah Gate' },
+    assert.deepEqual(plain(outside), { city: 'nablus', point: null, nameEn: 'Al-Najah Gate' },
       'out-of-area Tel Aviv coordinates drop the pin while keeping the valid served city and first param');
 
     const emptyCoords = buildPlaceSuggestionDraft({ city: 'hebron', latitude: '', longitude: '', name: '' });
-    assert.deepEqual(emptyCoords, { city: 'hebron', point: null, nameEn: '' },
+    assert.deepEqual(plain(emptyCoords), { city: 'hebron', point: null, nameEn: '' },
       'empty coordinate strings do not parse to 0,0');
+    const hexadecimal = buildPlaceSuggestionDraft({ city: 'hebron', latitude: '0x20', longitude: '35.3' });
+    assert.equal(hexadecimal.point, null, 'a non-decimal route value cannot seed an entrance pin');
   });
 
   const depsChanged = (prev, deps) => !prev || !deps || deps.some((v, idx) => !Object.is(v, prev.deps?.[idx]));
@@ -408,7 +443,7 @@ import test from 'node:test';
     });
     const render = () => { cursor = 0; return mod.exports.default(); };
     const flushTimers = () => { while (timers.length) timers.shift()(); };
-    return { render, flushTimers, calls, setParams };
+    return { render, flushTimers, calls, setParams, replaceData: next => { currentData = next; } };
   }
 
   test('places.tsx add flow with denied GPS never fabricates a Ramallah pin and blocks out-of-area points', async () => {
@@ -419,6 +454,7 @@ import test from 'node:test';
     let tree = h.render();
     let pinSheet = walk(tree).find(n => n.type === 'PinSheet');
     assert.ok(pinSheet, 'add=home opens the map pin sheet');
+    await assert.rejects(pinSheet.props.onLocate(new AbortController().signal, true), /permission/);
     // Closing the map sheet without confirming (e.g. after denied GPS) must NOT leave an unconfirmed Ramallah pin.
     pinSheet.props.onClose();
     tree = h.render();
@@ -449,7 +485,17 @@ import test from 'node:test';
     enabledSave.props.onPress();
     for (let i = 0; i < 4; i++) await Promise.resolve();
     assert.equal(h.calls.length, 1);
-    assert.deepEqual(h.calls[0], ['/me/places', { label: 'home', city: 'tulkarm', note: 'باب مستشفى ثابت ثابت', point: tulkarmEntrance }]);
+    assert.deepEqual(plain(h.calls[0]), ['/me/places', { label: 'home', city: 'tulkarm', note: 'باب مستشفى ثابت ثابت', point: tulkarmEntrance }]);
+  });
+
+  test('a refreshed list cannot turn a deleted saved-place draft into an add', () => {
+    const place = { id: 9, label: 'work', city: 'tulkarm', note: 'East gate', point: { latitude: 32.30378, longitude: 35.02958 } };
+    const h = mountSavedPlaces({ add: 'home', data: { saved: [place], recent: [] } });
+    walk(h.render()).find(node => node.type === 'ListRow').props.onPress();
+    assert.ok(walk(h.render()).some(node => node.type === 'Field'));
+    h.replaceData({ saved: [], recent: [] });
+    assert.ok(!walk(h.render()).some(node => node.type === 'Field'), 'the obsolete draft is no longer actionable');
+    assert.equal(h.calls.length, 0);
   });
 
   test('places.tsx uses an existing served saved place as camera start under denied GPS and preserves list on offline error', () => {

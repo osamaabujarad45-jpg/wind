@@ -5657,7 +5657,8 @@ const aerialTiles = createAerialTileHandler({
   baseUrl: process.env.AERIAL_URL || undefined,
   limitIp: req => readRateLimit(identityKey('map-aerial', clientAddress(req)), 600, 10 * 60_000),
 });
-registerPlaceSearchRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('place-search', id) }, process.env.GEOCODER_URL || undefined, postcodeService.smartAutocomplete);
+registerPlaceSearchRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('place-search', id),
+  withdrawals: () => activePlaceWithdrawals({ all }) }, process.env.GEOCODER_URL || undefined, postcodeService.smartAutocomplete);
 registerPostcodeRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('postcode', id) }, postcodeService);
 registerNearbyRoutes(route, { fail, need, needActive, limit: readRateLimit, limitKey: id => identityKey('nearby', id), enabledServices: () => enabledServices, servesFor,
   available: async (driverId, service, vehicle, viewerId) => {
@@ -5678,8 +5679,7 @@ registerPlaceIndexRoutes(route, { fail, limit: readRateLimit, limitKey: id => id
 registerPlaceLinkRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('place-link', id) });
 registerPlaceContributionRoutes(route, { all, one, run, fail, need, limit, limitKey: id => identityKey('place-contribution', id),
   contactAllowed: async id => { const row = await one('SELECT * FROM users WHERE id = ?', id); return !!row && Boolean(await contactAllowed(row)); },
-  transaction: work => persistence.backend === 'sqlite' && !persistence.inTransaction ? persistence.sqliteModeWrite(work) : work(),
-  defer: effect => persistence.defer(effect) });
+  transaction: work => persistence.backend === 'sqlite' && !persistence.inTransaction ? persistence.sqliteModeWrite(work) : work() });
 registerPlaceWithdrawalRoutes(route, { all, one, run, fail, need,
   transaction: work => persistence.backend === 'postgres'
     ? persistence.atomic({ purpose: 'place_withdrawal' }, work)

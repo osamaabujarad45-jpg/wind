@@ -708,6 +708,23 @@ export function suggestPlaces(query: string, lang: Lang, near: Point | null, lim
   return searchPlaces(query, lang, near, limit, withdrawals, false);
 }
 
+type EmittedPlace = { key: string; latinKey: string; kind: PlaceKind; point: Point; served: CityId };
+const isLoc = (kind: PlaceKind) => kind === 'town' || kind === 'area';
+const sameEmittedName = (a: EmittedPlace, b: EmittedPlace) =>
+  a.served === b.served && (a.key === b.key || a.latinKey === b.latinKey);
+const sameLocalityStreet = (e: EmittedPlace, locality: EmittedPlace) =>
+  e.kind === 'street' && sameEmittedName(e, locality) && crowKm(e.point, locality.point) < 3.5;
+
+function duplicateIndexPlace(old: EmittedPlace, next: EmittedPlace): boolean {
+  if (!sameEmittedName(old, next)) return false;
+  const localityOverNonLocality = isLoc(next.kind) && !isLoc(old.kind);
+  const poiOverLocality = !isLoc(next.kind) && isLoc(old.kind) && next.kind !== 'street';
+  const separateKinds = localityOverNonLocality || poiOverLocality;
+  if (separateKinds) return false;
+  const local = isLoc(next.kind) || isLoc(old.kind) || (next.kind === 'street' && old.kind === 'street');
+  return crowKm(old.point, next.point) < (local ? 3.5 : 0.15);
+}
+
 function searchPlaces(query: string, lang: Lang, near: Point | null, limit: number, withdrawals: readonly PlaceWithdrawal[], localityPreview: boolean): SuggestHit[] {
   const whole = foldPlace(query), terms = whole.split(' ').filter(Boolean).map(stripAl), wholeKey = nameKey(whole), typed = whole.replace(/ /g, '');
   if (!terms.length) return [];
@@ -842,10 +859,7 @@ function searchPlaces(query: string, lang: Lang, near: Point | null, limit: numb
   }
   scored.sort((a, b) => b.score - a.score);
 
-  const isLoc = (k: PlaceKind) => k === 'town' || k === 'area';
-  const sameLocalityStreet = (e: { key: string; latinKey: string; kind: PlaceKind; point: Point }, fk: string, lk: string, point: Point) =>
-    e.kind === 'street' && (e.key === fk || e.latinKey === lk) && crowKm(e.point, point) < 3.5;
-  const emitted: { key: string; latinKey: string; kind: PlaceKind; point: Point }[] = [];
+  const emitted: EmittedPlace[] = [];
   const hits: SuggestHit[] = [];
   let emittedStreets = 0;
   for (const { row, point } of scored) {
@@ -853,21 +867,16 @@ function searchPlaces(query: string, lang: Lang, near: Point | null, limit: numb
       if (!emittedStreets) break;
       if (!isLoc(row.kind)) continue;
     }
-    if (!servedCity(point)) continue;
+    const served = servedCity(point);
+    if (!served) continue;
     // Dedupe cleanly by folded nameKey + proximity: 3.5 km for town/area pairs, town/area-vs-street, and split segments
     // of the same street inside the same town; 150 m for POIs (keeping distinct same-name branches visible).
     const name = label(row, lang);
     const fk = nameKey(foldPlace(name));
     const lk = foldLatinVariants(fk)[0] ?? fk;
-    const duplicate = emitted.some(e => {
-      if (e.key !== fk && e.latinKey !== lk) return false;
-      if (isLoc(row.kind) && !isLoc(e.kind)) return false; // a POI or street emitted first must never swallow the town/area itself
-      if (!isLoc(row.kind) && isLoc(e.kind) && row.kind !== 'street') return false; // keep distinct POIs alongside the town
-      const limitKm = (isLoc(row.kind) || isLoc(e.kind) || (row.kind === 'street' && e.kind === 'street')) ? 3.5 : 0.15;
-      return crowKm(e.point, point) < limitKm;
-    });
-    if (duplicate) continue;
-    const supersedesStreet = isLoc(row.kind) && emittedStreets > 0 && emitted.some(e => sameLocalityStreet(e, fk, lk, point));
+    const entry = { key: fk, latinKey: lk, kind: row.kind, point, served };
+    if (emitted.some(e => duplicateIndexPlace(e, entry))) continue;
+    const supersedesStreet = isLoc(row.kind) && emittedStreets > 0 && emitted.some(e => sameLocalityStreet(e, entry));
     if (hits.length >= limit && !supersedesStreet) continue;
     const altNames = [row.ar, row.en, ...row.aliases].filter(Boolean);
     const rawHit: SuggestHit = { name, detail: row.governorate?.[lang] ?? areaLine(point, lang, name, withdrawals), latitude: point.latitude, longitude: point.longitude, kind: row.kind,
@@ -879,9 +888,9 @@ function searchPlaces(query: string, lang: Lang, near: Point | null, limit: numb
     if (supersedesStreet) {
       let replaced = false;
       for (let i = 0; i < emitted.length; i++) {
-        if (!sameLocalityStreet(emitted[i]!, fk, lk, point)) continue;
+        if (!sameLocalityStreet(emitted[i]!, entry)) continue;
         if (!replaced) {
-          emitted[i] = { key: fk, latinKey: lk, kind: row.kind, point };
+          emitted[i] = entry;
           hits[i] = hit;
           replaced = true;
         } else {
@@ -894,7 +903,7 @@ function searchPlaces(query: string, lang: Lang, near: Point | null, limit: numb
       if (hits.length >= limit && !emittedStreets) break;
       continue;
     }
-    emitted.push({ key: fk, latinKey: lk, kind: row.kind, point });
+    emitted.push(entry);
     hits.push(hit);
     if (row.kind === 'street') emittedStreets++;
     if (hits.length >= limit && !emittedStreets) break;
@@ -1004,6 +1013,22 @@ async function nearestApprovedOverlay(
   return !osm || nearest.km <= osm.km ? nearest.hit : null;
 }
 
+function mergeApprovedSearchHits(hits: SuggestHit[], approved: SuggestHit[], near: Point | null): SuggestHit[] {
+  const asSite = (hit: SuggestHit) => ({ name: foldPlace(hit.name), point: hit, served: servedCity(hit) });
+  const seen = hits.map(asSite);
+  const sameSite = (a: ReturnType<typeof asSite>, b: ReturnType<typeof asSite>) =>
+    a.name === b.name && a.served === b.served && crowKm(a.point, b.point) < 0.3;
+  const fresh: SuggestHit[] = [];
+  for (const hit of approved.sort((a, b) => near ? crowKm(near, a) - crowKm(near, b) : a.name.localeCompare(b.name))) {
+    const site = asSite(hit);
+    if (seen.some(item => sameSite(item, site))) continue;
+    seen.push(site);
+    fresh.push(hit);
+  }
+  // Reserve up to three visible results for approved contributions.
+  return [...hits.slice(0, 5), ...fresh.slice(0, 3), ...hits.slice(5)].slice(0, 8);
+}
+
 export function registerPlaceIndexRoutes(route: Register, guards: Guards): void {
   const language = (query: URLSearchParams): Lang => query.get('lang') === 'en' ? 'en' : 'ar';
   const loadWithdrawals = async () => guards.withdrawals ? await guards.withdrawals() : [];
@@ -1025,15 +1050,7 @@ export function registerPlaceIndexRoutes(route: Register, guards: Guards): void 
         return suggestionMatchesQuery(row, q);
       }).map(row => applyPlaceWithdrawals(decorateContribution(row, lang), activeW, [row.nameAr, row.nameEn]))
         .filter((hit): hit is SuggestHit => hit !== null);
-      // The same place already mapped in OSM (same name, a few hundred metres) is not shown twice; a namesake in another town is.
-      const seen = hits.map(hit => ({ name: foldPlace(hit.name), point: hit }));
-      const fresh: SuggestHit[] = [];
-      for (const hit of added.sort((a, b) => near ? crowKm(near, a) - crowKm(near, b) : a.name.localeCompare(b.name))) {
-        const name = foldPlace(hit.name);
-        if (!seen.some(item => item.name === name && crowKm(item.point, hit) < 0.3)) { seen.push({ name, point: hit }); fresh.push(hit); }
-      }
-      // Up to three approved places always make the eight shown, after the five best canonical matches.
-      return { hits: [...hits.slice(0, 5), ...fresh.slice(0, 3), ...hits.slice(5)].slice(0, 8) };
+      return { hits: mergeApprovedSearchHits(hits, added, near) };
     }
     return { hits: hits.slice(0, 8) };
   });

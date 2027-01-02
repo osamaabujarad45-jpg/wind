@@ -14,6 +14,8 @@ type Draft = { label: SavedPlace['label']; note: string; point?: Point };
 
 const placeIcon = (label: SavedPlace['label']) => label === 'home' ? 'home-outline' : label === 'work' ? 'briefcase-outline' : 'star-outline';
 const isAddLabel = (value?: string): value is SavedPlace['label'] => value === 'home' || value === 'work' || value === 'other';
+const addForDraft = ({ editingId, addLabel }: { editingId: number | null; addLabel: SavedPlace['label'] | null }) =>
+  editingId === null ? addLabel : null;
 
 function defaultAddStart(userId: number | undefined, saved: readonly SavedPlace[]): Point {
   const remembered = userId ? rememberedHere(userId) : null;
@@ -32,6 +34,13 @@ function needsPinHint(editing: SavedPlace | null | undefined, draft: { point?: P
   return !editing && !draft?.point;
 }
 
+function placeListDetail(place: SavedPlace, { c, language }: Pick<ReturnType<typeof useCopy>, 'c' | 'language'>) {
+  if (!isServiceStop(place.city, place.point)) return [!place.pinSaved && c.placeNoPin, c.placeOutsideArea].filter(Boolean).join(' · ');
+  const town = city(place.city)[language];
+  const location = place.label === 'other' ? town : `${town} · ${place.note}`;
+  return `${!place.pinSaved ? `${c.placeNoPin} · ` : ''}${location}`;
+}
+
 export default function SavedPlaces() {
   const { me } = useSession();
   const { c, err, language } = useCopy();
@@ -46,6 +55,7 @@ export default function SavedPlaces() {
   const [failure, setFailure] = useState('');
   const [addStarted, setAddStarted] = useState(false);
   const editing = editingId === null ? undefined : data?.saved.find(place => place.id === editingId);
+  const adding = addForDraft({ editingId, addLabel });
   useEffect(() => {
     if (!data || !addLabel || addStarted || editingId !== null) return;
     const start = defaultAddStart(me?.user.id, data.saved);
@@ -62,12 +72,6 @@ export default function SavedPlaces() {
     const timer = setTimeout(() => setAddStarted(false), 0);
     return () => clearTimeout(timer);
   }, [addLabel]);
-  const detailFor = (place: SavedPlace) => {
-    const town = city(place.city)[language];
-    const location = place.label === 'other' ? town : `${town} · ${place.note}`;
-    if (!isServiceStop(place.city, place.point)) return [!place.pinSaved && c.placeNoPin, c.placeOutsideArea].filter(Boolean).join(' · ');
-    return `${!place.pinSaved ? `${c.placeNoPin} · ` : ''}${location}`;
-  };
 
   const open = (place: SavedPlace) => {
     setEditingId(place.id);
@@ -94,7 +98,7 @@ export default function SavedPlaces() {
   };
 
   async function save() {
-    if (!canSubmitDraft(editing, addLabel, draft, busy) || !draft) return;
+    if (!canSubmitDraft(editing, adding, draft, busy) || !draft) return;
     const issue = saveIssue(draft);
     if (issue) { setFailure(issue); return; }
     const addCity = !editing && draft.point ? servedCity(draft.point) : null;
@@ -116,7 +120,7 @@ export default function SavedPlaces() {
     } finally { setBusy(null); }
   }
   function requestSave() {
-    if (!canSubmitDraft(editing, addLabel, draft, busy) || !draft) return;
+    if (!canSubmitDraft(editing, adding, draft, busy) || !draft) return;
     const { label } = draft;
     // The server keeps one Home and one Work: replacing one removes the old saved row.
     const replacing = label !== 'other' && data?.saved.some(place => place.id !== editing?.id && place.label === label);
@@ -156,7 +160,7 @@ export default function SavedPlaces() {
   return <Screen onRefresh={reload}>
     <Header title={c.savedPlaces} back />
     <ErrorText>{failure || (data && error && err(error))}</ErrorText>
-    {!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />) : (editing || addLabel) && draft ? <>
+    {!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />) : (editing || adding) && draft ? <>
       <Txt variant="h2" style={{ marginBottom: space[3] }}>{editing ? (editing.label === 'other' ? isolate(editing.note) : c[`place_${editing.label}`]) : c[`place_${draft.label}`]}</Txt>
       <Choices label={c.savedPlaces} value={draft.label} disabled={!!busy}
         items={(['home', 'work', 'other'] as const).map(label => ({ key: label, label: c[`place_${label}`] }))}
@@ -167,7 +171,7 @@ export default function SavedPlaces() {
         <Button title={c.setOnMap} icon="location-outline" variant="outline" disabled={!!busy}
           onPress={() => setPinFor({ start: draft.point ?? (editing ? city(editing.city) : defaultAddStart(me?.user.id, data.saved)) })} />
         <Button title={c.save} icon="checkmark-outline" loading={busy === 'save'}
-          disabled={!canSubmitDraft(editing, addLabel, draft, busy)}
+          disabled={!canSubmitDraft(editing, adding, draft, busy)}
           hint={needsPinHint(editing, draft) ? c.placeSuggestLocation : undefined}
           onPress={requestSave} />
         {needsPinHint(editing, draft) && <Txt variant="caption">{c.placeSuggestLocation}</Txt>}
@@ -178,10 +182,10 @@ export default function SavedPlaces() {
     </> : data.saved.length ? <ListGroup>
       {data.saved.map(place => <ListRow key={place.id} icon={placeIcon(place.label)}
         label={place.label === 'other' ? isolate(place.note) : c[`place_${place.label}`]}
-        value={isolate(detailFor(place))} below multiline onPress={() => open(place)} />)}
+        value={isolate(placeListDetail(place, { c, language }))} below multiline onPress={() => open(place)} />)}
     </ListGroup> : <Empty icon="bookmark-outline" title={c.noSavedPlaces}
       action={<Button title={c.bookAction} onPress={() => router.replace('/book')} />} />}
-    {pinFor && (editing || addLabel) && <PinSheet title={c.setOnMap} start={pinFor.start} autoLocate={false}
+    {pinFor && (editing || adding) && <PinSheet title={c.setOnMap} start={pinFor.start} autoLocate={false}
       onLocate={(signal, canRequest) => pickupLocation(signal, canRequest).then(fix => fix.point)} onClose={() => setPinFor(null)}
       pointIssue={pinIssue}
       onConfirm={point => {

@@ -447,7 +447,8 @@ export const foldPlace = (text: string) => text.normalize('NFKC').normalize('NFD
 
 /** The same place listed twice: the same folded name within a few hundred metres (also the server's rule for approved
  * suggestions, server/domain/place-index.ts). A namesake in another town, or a different place next door, is a different place. */
-export const samePlace = (a: Point & { name: string }, b: Point & { name: string }) => foldPlace(a.name) === foldPlace(b.name) && crowKm(a, b) < 0.3;
+export const samePlace = (a: Point & { name: string }, b: Point & { name: string }) =>
+  foldPlace(a.name) === foldPlace(b.name) && crowKm(a, b) < 0.3 && servedCity(a) === servedCity(b);
 
 // ponytail: straight-line km x1.3 road factor; swap for a routing API once West Bank road data is validated.
 export function distanceKm(a: Point, b: Point): number {

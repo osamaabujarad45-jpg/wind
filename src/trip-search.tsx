@@ -76,6 +76,58 @@ function Plate({ children }: { children: React.ReactNode }) {
   return Children.toArray(children).length ? <View style={styles.plateOuter}><View style={styles.plate}><View style={styles.plateRows}>{children}</View></View></View> : null;
 }
 
+function useWiderSearchAbort() {
+  const widerAbort = useRef<AbortController | null>(null);
+  const abortWider = () => {
+    const active = widerAbort.current;
+    widerAbort.current = null;
+    if (active) try { active.abort(); } catch { /* ignore runtime abort errors */ }
+  };
+  useEffect(() => abortWider, []);
+  return { widerAbort, abortWider };
+}
+
+type SuggestIntent = { term: string; field: TripField; language: 'ar' | 'en'; nearText: string };
+type SuggestAnswer = { hits: Hit[]; failed?: boolean };
+function requestSuggestions(intent: SuggestIntent, receive: (answer: SuggestAnswer) => void) {
+  const asking = new AbortController();
+  const timer = setTimeout(() => {
+    api<{ hits: Hit[] }>(`/places/suggest?q=${encodeURIComponent(intent.term)}&lang=${intent.language}${intent.nearText}&localityPreview=1`, undefined, 'GET', asking.signal)
+      .then(r => receive({ hits: r.hits.filter(hit => servedCity(hit)) }))
+      .catch(() => { if (!asking.signal.aborted) receive({ hits: [], failed: true }); });
+  }, 120);
+  return () => {
+    clearTimeout(timer);
+    try { asking.abort(); } catch { /* request identity still protects against stale answers */ }
+  };
+}
+
+function usePlaceSuggestions({ term, field, language, nearText }: SuggestIntent) {
+  const suggestSeq = useRef(0);
+  const { widerAbort, abortWider } = useWiderSearchAbort();
+  // Identity changes even on A -> B -> A. Local distance updates do not start another search.
+  const [attempt, setAttempt] = useState(0);
+  const intent = useMemo(() => ({ term, field, language, nearText, attempt }), [term, field, language, nearText, attempt]);
+  const [answer, setAnswer] = useState<(SuggestAnswer & { intent: typeof intent; seq: number }) | null>(null);
+  // Retire old taps at commit, before the next debounce or a queued press can run.
+  useLayoutEffect(() => {
+    const seq = ++suggestSeq.current;
+    if (!intent.term) return;
+    const cancel = requestSuggestions(intent, result => {
+      if (suggestSeq.current === seq) setAnswer({ intent, seq, ...result });
+    });
+    return () => {
+      if (suggestSeq.current === seq) suggestSeq.current = seq + 1;
+      abortWider();
+      cancel();
+    };
+  }, [intent]);
+  const shown = answer?.intent === intent ? answer : null;
+  const isCurrent = () => shown?.seq === suggestSeq.current;
+  const retry = () => { if (isCurrent()) setAttempt(value => value + 1); };
+  return { shown, setAnswer, isCurrent, retry, suggestSeq, abortWider, widerAbort };
+}
+
 export function TripSearch({ service, field, onField, pickupText, dropoffText, near, distanceFrom, places, locating, locationError, notice, onRetry, onPick, onMap, onLocate, onClose, onForget, onSuggest, intro }: {
   service?: Service; // named above the fields: the sheet looked the same for a ride and a parcel (UI review 23 Nov)
   field: TripField; onField: (field: TripField) => void;
@@ -114,42 +166,11 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const shared = location === 'pending' ? null : location;
   const term = location || postcodeQuery ? '' : inputText;
   const inputs = useRef<Record<TripField, TextInput | null>>({ pickup: null, dropoff: null });
-  const suggestSeq = useRef(0);
-  const widerAbort = useRef<AbortController | null>(null);
-  const abortWider = () => {
-    const active = widerAbort.current;
-    widerAbort.current = null;
-    if (active) try { active.abort(); } catch { /* ignore runtime abort errors */ }
-  };
-  useEffect(() => abortWider, []);
   useEffect(() => { inputs.current[field]?.focus(); }, [field]);
   const nearText = near ? `&near=${near.latitude.toFixed(4)},${near.longitude.toFixed(4)}` : '';
   const distanceOrigin = distanceFrom !== undefined ? distanceFrom : near;
-  // Identity changes even on A -> B -> A. Local distance updates do not start another search.
-  const intent = useMemo(() => ({ term, field, language, nearText }), [term, field, language, nearText]);
-  const [answer, setAnswer] = useState<{ intent: typeof intent; seq: number; hits: Hit[]; failed?: boolean } | null>(null);
+  const { shown, setAnswer, isCurrent, retry, suggestSeq, abortWider, widerAbort } = usePlaceSuggestions({ term, field, language, nearText });
   const [wider, setWider] = useState<{ key: number; hits: Hit[] | null; failed?: string } | null>(null);
-  // Retire old taps at commit, before the next debounce or a queued press can run.
-  useLayoutEffect(() => {
-    const seq = ++suggestSeq.current;
-    if (!intent.term) return;
-    let live = true;
-    const asking = new AbortController();
-    const timer = setTimeout(() => {
-      api<{ hits: Hit[] }>(`/places/suggest?q=${encodeURIComponent(intent.term)}&lang=${intent.language}${intent.nearText}&localityPreview=1`, undefined, 'GET', asking.signal)
-        .then(r => { if (live && suggestSeq.current === seq) setAnswer({ intent, seq, hits: r.hits.filter(hit => servedCity(hit)) }); })
-        .catch(() => { if (live && suggestSeq.current === seq && !asking.signal.aborted) setAnswer({ intent, seq, hits: [], failed: true }); });
-    }, 120);
-    return () => {
-      live = false;
-      if (suggestSeq.current === seq) suggestSeq.current = seq + 1;
-      clearTimeout(timer);
-      abortWider();
-      try { asking.abort(); } catch { /* ignore runtime abort errors; seq + live still drop stale answers */ }
-    };
-  }, [intent]);
-  const shown = answer?.intent === intent ? answer : null;
-  const isCurrent = () => shown?.seq === suggestSeq.current;
   // GEO-03: a coordinate pair, map link or Plus Code read here; a short link is read by the server, once the typing pauses.
   const linkUrl = shared && 'shortLink' in shared ? shared.shortLink : '';
   const [link, setLink] = useState<{ url: string; point?: Point; failed?: boolean } | null>(null);
@@ -333,7 +354,10 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
         {offlineTowns.map(p => <Row key={p.key} icon="business-outline" title={city(p.city)[language]} onPress={() => { if (isCurrent()) pick({ city: p.city, point: null, note: '' }); }} />)}</Plate>
         {!!term && !shown && <View style={styles.wait}><ActivityIndicator color={palette.forest} /></View>}
         {!!term && !!shown && !shown.failed && !shown.hits.length && !saved.length && !wideHits?.length && <Txt variant="caption" center style={{ marginVertical: space[2] }}>{c.searchMapNone}</Txt>}
-        {shown?.failed && <Txt variant="caption" center style={{ marginVertical: space[2] }}>{c.searchOffline}</Txt>}
+        {shown?.failed && <View style={{ gap: space[2] }}>
+          <Txt variant="caption" center>{c.searchOffline}</Txt>
+          <Button title={c.retry} size="sm" variant="soft" onPress={retry} />
+        </View>}
         <Plate>{(wideHits && !near && distanceOrigin ? rerankLocalHits(wideHits, distanceOrigin) : wideHits)?.map((hit, i) => <Row key={`w${i}:${hit.latitude},${hit.longitude}`} icon="location-outline" title={hit.name}
           detailLine={placeDetail(hit, language)} distance={formatSearchDistance(distanceOrigin, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} isCurrent={isCurrent} onPress={() => { if (isCurrent()) pickHit(hit); }} />)}</Plate>
         <ErrorText>{wide?.failed}</ErrorText>

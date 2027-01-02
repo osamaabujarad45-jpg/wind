@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { city } from '../src/model.ts';
+import { registerPlaceSearchRoutes } from '../server/domain/place-search.ts';
 import { withdrawalMatches } from '../server/domain/place-withdrawals.ts';
 import { apiCaller } from './support/api.mjs';
 
@@ -17,7 +18,40 @@ await new Promise(resolve => server.listen(0, resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`;
 const call = apiCaller(() => base);
 
+async function checkWiderSearchCache() {
+  const entrance = { latitude: 31.9038, longitude: 35.2034 };
+  const outOfArea = { latitude: 32.0853, longitude: 34.7818 };
+  const place = { osm_type: 'node', osm_id: 67, name: 'East Gate', lat: entrance.latitude, lon: entrance.longitude,
+    namedetails: { 'name:ar': 'البوابة الشرقية' } };
+  const neighbour = { ...place, osm_id: 68, lat: entrance.latitude + 0.00001 };
+  const record = { scope: 'record', targetKey: 'osm:n67', foldedName: 'البوابه الشرقيه', ...entrance };
+  let withdrawals = [], providerCalls = 0, handler;
+  const fetchBefore = globalThis.fetch;
+  globalThis.fetch = async () => {
+    providerCalls++;
+    return Response.json([place, neighbour, { ...place, osm_id: 69, lat: outOfArea.latitude, lon: outOfArea.longitude }]);
+  };
+  try {
+    registerPlaceSearchRoutes((_method, _path, next) => { handler = next; }, {
+      fail(status, code) { throw new Error(`${status} ${code}`); },
+      limit: async () => {}, limitKey: String, withdrawals: async () => withdrawals,
+    });
+    const search = () => handler({ user: { id: 1 }, query: new URLSearchParams({ q: 'East Gate', lang: 'en' }) });
+    assert.deepEqual((await search()).hits.map(hit => hit.latitude), [entrance.latitude, neighbour.lat]);
+    withdrawals = [record];
+    assert.deepEqual((await search()).hits.map(hit => hit.latitude), [neighbour.lat], 'withdrawn OSM ID is filtered from the English cache without hiding its neighbor');
+    withdrawals = [{ ...record, targetKey: 'coord:poi:البوابه الشرقيه:31.9038,35.2034' }];
+    assert.deepEqual((await search()).hits, [], 'a coordinate withdrawal matches the provider’s Arabic alternate name');
+    withdrawals = [];
+    assert.equal((await search()).hits.length, 2, 'restoring the record makes the same cached search visible again');
+    assert.equal(providerCalls, 1, 'each response applies the current withdrawals to the same provider result');
+  } finally {
+    globalThis.fetch = fetchBefore;
+  }
+}
+
 try {
+  await checkWiderSearchCache();
   const ramallah = city('ramallah');
   const tulkarm = city('tulkarm');
   const customer = await call('/auth/register', { body: { phone: '0599710001', name: 'Nour', password: 'secret1' } });
@@ -198,6 +232,7 @@ try {
   // all resolve to the exact same entrance coordinates.
   for (const [q, lang] of [
     ['مدخل مستشفى النور الشرقي', 'ar'],
+    ['مَدْخَلُ مُسْتَشْفَى، النُّورِ الشَّرْقِيّ', 'ar'],
     ['مدخل مشفى النور الشرقي', 'ar'],
     ['مدخل المستشفي النور الشرقي', 'ar'],
     ['Al-Nour East Entrance', 'en'],
@@ -268,6 +303,14 @@ try {
 
   // Restore runtime withdrawal, then hide (withdraw) the contribution itself: search drops it, personal saved address still survives.
   await call(`/admin/place-withdrawals/${entranceWithdrawal.withdrawal.id}/restore`, { token: admin, body: { reason: 'Testing contribution hide path' } });
+  const entranceSearch = `/places/suggest?q=${encodeURIComponent('Al-Nour East Entrance')}&lang=en&near=${nearTulkarm}`;
+  const searchAsCustomer = () => call(entranceSearch, { token: customer.token });
+  assert.ok((await searchAsCustomer()).hits.some(hit => hit.source === 'wind_verified' && hit.latitude === entrance.latitude));
+  // Simulate the published row changing in a different worker without this process's moderation hook.
+  const setStatus = db.prepare('UPDATE place_suggestions SET status = ? WHERE id = ?');
+  setStatus.run('hidden', entranceSuggestion.suggestion.id);
+  assert.ok(!(await searchAsCustomer()).hits.some(hit => hit.source === 'wind_verified' && hit.latitude === entrance.latitude));
+  setStatus.run('approved', entranceSuggestion.suggestion.id);
   await call(`/admin/place-suggestions/${entranceSuggestion.suggestion.id}/hide`, { token: admin, body: { reason: 'Withdrawn by moderator' } });
   for (const [q, lang] of [['مدخل مستشفى النور الشرقي', 'ar'], ['Al-Nour East Entrance', 'en']]) {
     const hits = (await call(`/places/suggest?q=${encodeURIComponent(q)}&lang=${lang}&near=${nearTulkarm}`, { token: customer.token })).hits;
