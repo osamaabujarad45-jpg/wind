@@ -1174,6 +1174,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (body.decision === 'decline') return c.status === 'declined';
     const partial = body.decision === 'partial';
     if (!partial && body.decision !== 'approve') return false;
+    if (partial && (!body.lineDecisions || typeof body.lineDecisions !== 'object' || Array.isArray(body.lineDecisions))) return false;
     const wanted = Object.entries((partial && body.lineDecisions) || {}).filter(([, d]) => d === 'approve').map(([id]) => Number(id)).sort((a, b) => a - b);
     if (partial && !wanted.length) return c.status === 'declined';
     const saved = await db.all('SELECT detail FROM security_events WHERE order_id = ? AND action = ?', orderId, partial ? 'SHOP_CHANGE_PARTIAL' : 'SHOP_CHANGE_APPROVED');
@@ -1445,9 +1446,19 @@ export function registerShop(route: Register, deps: ShopDeps) {
     await push([r.customer_id], 'shop_update', r.id);
     return getOrder(r.id, user);
   }));
+  /** True when every batch entry targets a distinct positive lineId. */
+  const hasUniqueLineIds = (entries: Row[]) => {
+    const ids = new Set<number>();
+    for (const e of entries) {
+      if (typeof e?.lineId !== 'number' || !Number.isSafeInteger(e.lineId) || ids.has(e.lineId)) return false;
+      ids.add(e.lineId);
+    }
+    return true;
+  };
   /** The same changes sent again after a lost reply: every one of them is already in the basket, or is the question now with the customer.
    *  A line leaves the basket once, so a second removal or swap of it can only be the first one repeated. */
   async function changesDone(orderId: number, entries: Row[]) {
+    if (!entries.length || !hasUniqueLineIds(entries)) return false;
     const lines = await linesOf(orderId);
     const same = (e: Row, i: Row) => Number(i.itemId) === e.substituteItemId && (e.qtyMilli === undefined || Number(i.qtyMilli) === e.qtyMilli)
       && (e.expectedAgorot === undefined || Number(i.toAgorot) === e.expectedAgorot);
@@ -1458,11 +1469,11 @@ export function registerShop(route: Register, deps: ShopDeps) {
         && (e.remove === true ? i.kind === 'removal' : e.weightGrams !== undefined ? i.kind === 'weight' && Number(i.qtyMilli) === e.weightGrams
           : e.substituteItemId !== undefined && i.kind === 'substitution' && same(e, i))));
     }
-    return entries.length > 0 && entries.every(e => {
+    return entries.every(e => {
       const line = lines.find(l => l.id === e?.lineId), swapped = lines.find(l => l.substituteFor === e?.lineId);
       if (!line) return false;
       if (e.remove === true) return line.removed && !swapped;
-      if (e.weightGrams !== undefined) return !line.removed && line.qtyMilli === e.weightGrams && line.finalAgorot === lineAgorot(line.unitAgorot, e.weightGrams);
+      if (e.weightGrams !== undefined) return line.byWeight && !line.removed && line.qtyMilli === e.weightGrams && line.finalAgorot === lineAgorot(line.unitAgorot, e.weightGrams);
       return e.substituteItemId !== undefined && !!swapped && same(e, { ...swapped, toAgorot: swapped.estimateAgorot });
     });
   }

@@ -155,7 +155,7 @@ export function ShopLines({ order, totalsOnly = false, itemsOnly = false }: { or
         strikeValue={s.originalDeliveryFeeAgorot != null && s.originalDeliveryFeeAgorot > s.deliveryFeeAgorot ? money(s.originalDeliveryFeeAgorot / 100) : undefined} />
       {s.serviceFeeAgorot > 0 && <MoneyLine label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}
       <MoneyLine label={c.shopCashAtDoor} value={money(['returned', 'cancelled'].includes(order.status) ? 0 : s.cashAgorot / 100)} strong />
-      {s.state !== 'handed_over' && !['completed', 'cancelled'].includes(order.status) && (!totalsOnly || s.lines.some(l => !l.removed && l.byWeight)) && <Txt variant="caption">{fill(c.shopAgreedLimit, { r: money(s.goodsCapAgorot / 100) })}</Txt>}
+      {s.state !== 'handed_over' && !['completed', 'cancelled', 'returned'].includes(order.status) && (!totalsOnly || s.lines.some(l => !l.removed && l.byWeight)) && <Txt variant="caption">{fill(c.shopAgreedLimit, { r: money(s.goodsCapAgorot / 100) })}</Txt>}
     </View>}
   </>;
 }

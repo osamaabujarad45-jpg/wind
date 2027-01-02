@@ -128,18 +128,19 @@ export default function ShopCart() {
       const code = errorCode(e);
       // A new attempt's definitive refusal can release the form. Once the outcome is uncertain,
       // a retry can fail while the first POST is still in flight. Only the receipt check releases it.
+      let needsReview = false;
       if (!recovering && e instanceof ApiError && e.status && e.status < 500 && ![401, 408, 426, 429].includes(e.status)
         && code !== 'idempotency_conflict' && code !== 'booking_command_expired') {
         await clearCheckout(current);
         if (current()) {
           setPending(null);
-          const needsReview = code === 'price_changed' || code === 'unavailable_item' || code === 'shop_closed' || code === 'shop_paused' || code === 'below_minimum';
+          needsReview = code === 'price_changed' || code === 'unavailable_item' || code === 'shop_closed' || code === 'shop_paused' || code === 'below_minimum';
           setCartNeedsRefresh(needsReview);
           if (needsReview) { setRefreshNotice(c.shopCartReview); setError(''); }
           if (needsReview) scroll.current?.scrollTo({ y: 0, animated: false });
         }
       }
-      if (current()) setError(c[`err_${code}` as keyof typeof c] ?? c.err_generic);
+      if (current() && !needsReview) setError(c[`err_${code}` as keyof typeof c] ?? c.err_generic);
       return;
     }
     await finish(command, order.id, current);

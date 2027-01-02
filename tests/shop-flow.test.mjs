@@ -817,6 +817,107 @@ try {
     assert.equal(Number((await one('SELECT COUNT(*) n FROM security_events WHERE order_id = ? AND action = ?', opexOrder.id, action)).n), 1, `${action} is recorded once`);
   await reverseSynthetic(newerOpex.id);
 
+  // ---- Ticket #31: changed basket (lost connection, reject substitute, accept another, deliver/return, receipt parity) ----
+  {
+    const apples = await item({ section: 'Fruit', nameAr: 'تفاح', nameEn: 'Apples', priceAgorot: 1000, byWeight: true });
+    const butter = await item({ section: 'Dairy', nameAr: 'زبدة', nameEn: 'Butter', priceAgorot: 1800 });
+    const t31Lines = [
+      { itemId: oil.id, qtyMilli: 1000, policy: 'remove' },
+      { itemId: apples.id, qtyMilli: 1000, policy: 'similar' },
+      { itemId: cheese.id, qtyMilli: 1000, policy: 'ask_first' },
+      { itemId: labneh.id, qtyMilli: 1000, policy: 'ask_first' },
+    ];
+    const t31Estimate = 4000 + 1000 + 2500 + 2000;
+    const t31Req = randomUUID();
+    const t31Place = { ...placeBody, lines: t31Lines, expectedGoodsAgorot: t31Estimate, requestId: t31Req, commandExpiresAt: Date.now() + 60_000 };
+    // Simulate lost connection on placement: look up command receipt and replay exact request.
+    let t31Order = await call('/orders', { token: customer.token, body: t31Place });
+    assert.deepEqual(await call(`/orders/commands/${t31Req}`, { token: customer.token }), { orderId: t31Order.id });
+    assert.equal((await call('/orders', { token: customer.token, body: t31Place })).id, t31Order.id);
+
+    await call(`/merchant/orders/${t31Order.id}/accept`, { token: owner.token, body: { prepMinutes: 25 } });
+    t31Order = await call(`/merchant/orders/${t31Order.id}/preparing`, { token: owner.token, body: {} });
+    const t31Line = id => t31Order.shop.lines.find(l => l.itemId === id && !l.removed);
+    // In-cap weighed final price (1.05 kg = 1050 agorot).
+    t31Order = await call(`/merchant/orders/${t31Order.id}/lines/${t31Line(apples.id).id}`, { token: owner.token, body: { weightGrams: 1050 } });
+    assert.equal(t31Line(apples.id).finalAgorot, 1050);
+
+    // Merchant proposes first ask_first substitute (cheese -> butter); lost-connection replay keeps one pending change.
+    const sub1Line = t31Line(cheese.id).id;
+    const sub1Body = { substituteItemId: butter.id, qtyMilli: 1000, expectedAgorot: 1800 };
+    await call(`/merchant/orders/${t31Order.id}/lines/${sub1Line}`, { token: owner.token, body: sub1Body });
+    const replayedSub1 = await call(`/merchant/orders/${t31Order.id}/lines/${sub1Line}`, { token: owner.token, body: sub1Body });
+    assert.equal(replayedSub1.shop.state, 'awaiting_approval');
+    assert.equal(Number((await one("SELECT COUNT(*) n FROM shop_changes WHERE order_id = ? AND status = 'pending'", t31Order.id)).n), 1);
+
+    // Duplicate lineId in batch changes must be rejected as invalid_input, never replayed.
+    await err(`/merchant/orders/${t31Order.id}/changes/batch`, { token: owner.token, body: { changes: [
+      { lineId: sub1Line, ...sub1Body },
+      { lineId: sub1Line, ...sub1Body },
+    ] } }, 400, 'invalid_input');
+
+    // Customer rejects first substitute; line comes off, order stays above minimum and returns to preparing.
+    const change1 = (await call(`/orders/${t31Order.id}`, { token: customer.token })).shop.change;
+    t31Order = await call(`/orders/${t31Order.id}/shop/consent`, { token: customer.token, body: { changeId: change1.id, decision: 'decline' } });
+    assert.equal(t31Order.shop.state, 'preparing');
+    assert.equal(t31Line(cheese.id), undefined);
+    // Malformed partial replay on a declined change must be refused.
+    await err(`/orders/${t31Order.id}/shop/consent`, { token: customer.token, body: { changeId: change1.id, decision: 'partial', lineDecisions: [] } }, 409, 'consent_closed');
+    await err(`/orders/${t31Order.id}/shop/consent`, { token: customer.token, body: { changeId: change1.id, decision: 'partial', lineDecisions: null } }, 409, 'consent_closed');
+
+    // Merchant proposes second ask_first substitute (labneh -> butter); customer accepts (with replay).
+    const sub2Line = t31Line(labneh.id).id;
+    await call(`/merchant/orders/${t31Order.id}/lines/${sub2Line}`, { token: owner.token, body: { substituteItemId: butter.id, qtyMilli: 1000, expectedAgorot: 1800 } });
+    const change2 = (await call(`/orders/${t31Order.id}`, { token: customer.token })).shop.change;
+    await call(`/orders/${t31Order.id}/shop/consent`, { token: customer.token, body: { changeId: change2.id, decision: 'approve' } });
+    t31Order = await call(`/orders/${t31Order.id}/shop/consent`, { token: customer.token, body: { changeId: change2.id, decision: 'approve' } });
+    assert.equal(t31Order.shop.state, 'preparing');
+    assert.equal(Number((await one("SELECT COUNT(*) n FROM security_events WHERE order_id = ? AND action = 'SHOP_CHANGE_APPROVED'", t31Order.id)).n), 1);
+
+    // Ready, collect, deliver with seals + code + exact door cash.
+    const t31Goods = 4000 + 1050 + 1800;
+    const t31Due = t31Goods + 1000 + 200;
+    const t31Pickup = (await call(`/orders/${t31Order.id}`, { token: owner.token })).shop.pickupCode;
+    await call(`/merchant/orders/${t31Order.id}/ready`, { token: owner.token, body: { packages: [{ sealed: true }] } });
+    await call(`/jobs/${t31Order.id}/accept`, { token: captain.token, body: {} });
+    await call(`/orders/${t31Order.id}/advance`, { token: captain.token, body: { expectedStatus: 'assigned', requestId: randomUUID() } });
+    await call(`/orders/${t31Order.id}/shop/handover`, { token: captain.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID(), code: t31Pickup, check: { result: 'ok' } } });
+    const t31Door = await call(`/orders/${t31Order.id}`, { token: customer.token });
+    await call(`/orders/${t31Order.id}/advance`, { token: captain.token, body: { expectedStatus: 'in_transit', expectedProofVersion: t31Door.proofVersion,
+      requestId: randomUUID(), code: t31Door.handoverCode, seals: [{ no: 1, intact: true }], collectedCents: t31Due } });
+
+    // Reconcile receipts across customer, merchant and captain.
+    const cView = await call(`/orders/${t31Order.id}`, { token: customer.token });
+    const mView = await call(`/orders/${t31Order.id}`, { token: owner.token });
+    const dView = await call(`/orders/${t31Order.id}`, { token: captain.token });
+    assert.deepEqual([cView.shop.goodsAgorot, mView.shop.goodsAgorot, dView.shop.goodsAgorot], [t31Goods, t31Goods, t31Goods]);
+    assert.deepEqual([cView.shop.cashAgorot, mView.shop.cashAgorot, dView.shop.cashAgorot], [t31Due, t31Due, t31Due]);
+    assert.equal(Number((await one('SELECT door_expected_cents d FROM orders WHERE id = ?', t31Order.id)).d), t31Due);
+    assert.equal(mView.shop.shareAgorot, t31Goods - merchantCommission(t31Goods, mView.shop.commissionBps));
+    assert.equal(cView.shop.commissionBps, undefined);
+    assert.equal(cView.shop.pickupCode, null);
+    assert.equal(mView.handoverCode, null);
+    assert.equal(dView.shop.pickupCode, null);
+    assert.equal(dView.handoverCode, null);
+    await zeroCaptainBalance();
+
+    // Returned path: no silent charge to customer/merchant, trip pay recorded for captain.
+    const retOrder = await shopInTransit();
+    const retDoor = `/orders/${retOrder.id}/exception`;
+    await call(retDoor, { token: captain.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), reason: 'absent', seals: [{ no: 1, intact: true }] } });
+    await call(`/admin/orders/${retOrder.id}/resolve`, { token: admin.token, body: { action: 'return', reason: 'Recipient absent' } });
+    const retCode = (await call(`/orders/${retOrder.id}`, { token: owner.token })).shop.returnCode;
+    await call(`/orders/${retOrder.id}/advance`, { token: captain.token, body: { expectedStatus: 'returning', requestId: randomUUID(), code: retCode } });
+    const rc = await call(`/orders/${retOrder.id}`, { token: customer.token });
+    const rm = await call(`/orders/${retOrder.id}`, { token: owner.token });
+    const rd = await call(`/orders/${retOrder.id}`, { token: captain.token });
+    assert.deepEqual([rc.status, rm.status, rd.status], ['returned', 'returned', 'returned']);
+    assert.deepEqual([rc.shop.goodsAgorot, rm.shop.goodsAgorot, rd.shop.goodsAgorot], [rc.shop.goodsAgorot, rc.shop.goodsAgorot, rc.shop.goodsAgorot]);
+    assert.equal(Number((await one('SELECT commission FROM orders WHERE id = ?', retOrder.id)).commission), 0);
+    assert.equal(Number((await one("SELECT COUNT(*) n FROM shop_ledger WHERE order_id = ? AND kind IN ('goods','commission','service_fee')", retOrder.id)).n), 0);
+    assert.ok(Number((await one("SELECT COALESCE(SUM(amount_agorot), 0) n FROM shop_ledger WHERE order_id = ? AND kind = 'trip_pay'", retOrder.id)).n) > 0);
+  }
+
   const officeOrder = await shopInTransit();
   const officeId = officeOrder.id;
   // Old pre-pickup blocks recorded a pool release in the same audit format as a custody block.
