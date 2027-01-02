@@ -254,7 +254,7 @@ for suite in "$@"; do
       echo "Map artifacts: $output"
       timeout -k 30s 60m node scripts/build-wb-tiles.mjs --output="$output/release" --fixtures="$output/qa"
       run node tests/map-camera-archive.mjs "$output/release" "$output/qa/cameras"
-      echo "Use $output/qa/overview as public/tiles for unit checks"
+      echo "Pass WIND_TILES_DIR=$output/qa/overview (unit, scenarios, web-speed, android-browser) or WIND_TILES_DIR=$output/qa/cameras (screens)"
       ;;
     typecheck) run npm run typecheck ;;
     lint) run npm run lint ;;

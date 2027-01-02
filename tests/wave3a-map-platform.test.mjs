@@ -1,43 +1,81 @@
 import assert from 'node:assert/strict';
 import { mergeMapStyle } from '../public/map-style-v1.mjs';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { gzipSync } from 'node:zlib';
 import { fn as createExpression } from 'maplibre-gl/dist/maplibre-gl-shared-dev.mjs';
 import { buildMapStyles } from '../scripts/build-map-styles.mjs';
-import { fileSha256 } from '../server/map-release.ts';
+import { openArchive } from '../scripts/map-assets/archive.mjs';
+import { extractSha, fileSha256, verifyMapRelease } from '../server/map-release.ts';
 import { firstSemicolonPart, labelField } from '../src/map-math.ts';
 import { createDiagnosticBuffer } from '../src/client-diagnostics.ts';
 
 const root = new URL('../', import.meta.url);
 const read = path => readFileSync(new URL(path, root), 'utf8');
 
-// Build CI overview styles + minimal PMTiles fixture into a temporary directory
+// Minimal valid MVT layer ("area", version 2, extent 4096) encoded as protobuf wire bytes.
+const SYNTHETIC_MVT_TILE = Buffer.from([0x1a, 0x0b, 0x78, 0x02, 0x0a, 0x04, 0x61, 0x72, 0x65, 0x61, 0x28, 0x80, 0x20]);
+
+function encodeVarint(value) {
+  const bytes = [];
+  let remaining = value;
+  while (remaining >= 128) {
+    bytes.push((remaining & 0x7f) | 0x80);
+    remaining = Math.floor(remaining / 128);
+  }
+  bytes.push(remaining);
+  return bytes;
+}
+
+// Build CI overview styles + valid 1-tile PMTiles v3 fixture into a temporary directory
 // so this test never depends on committed public/tiles/{manifest.json,style-*.json,*.pmtiles}.
-function writeMinimalOverviewPmtiles(path) {
-  const rootDir = gzipSync(Buffer.from([0])); // 0 entries in PMTiles root directory
-  const metadata = gzipSync(Buffer.from(JSON.stringify({ windFixture: true, vector_layers: [] })));
-  const tileData = Buffer.alloc(0);
+function writeValidOverviewPmtiles(path, { maxZoom = 7, tileCount = 1 } = {}) {
+  const tileData = gzipSync(SYNTHETIC_MVT_TILE);
+  // Single entry for tileId=0 (z=0, x=0, y=0), runLength=1, rawOffset=1 (offset 0 in tile data).
+  const rootDir = gzipSync(Buffer.from([1, 0, 1, ...encodeVarint(tileData.length), 1]));
+  const metadata = gzipSync(Buffer.from(JSON.stringify({ windFixture: true, vector_layers: [{ id: 'area' }] })));
   const metadataOffset = 127 + rootDir.length;
   const tileOffset = metadataOffset + metadata.length;
   const header = Buffer.alloc(127);
   header.write('PMTiles', 0, 'ascii');
   header[7] = 3; // PMTiles spec v3
-  const fields = [127, rootDir.length, metadataOffset, metadata.length, tileOffset, 0, tileOffset, tileData.length, 0, 0, 0];
+  const fields = [127, rootDir.length, metadataOffset, metadata.length, tileOffset, 0, tileOffset, tileData.length, tileCount, 1, 1];
   fields.forEach((value, i) => header.writeBigUInt64LE(BigInt(value), (i + 1) * 8));
-  header.set([0, 2, 2, 1, 0, 7], 96); // clustered=0, internal/tile=gzip, mvt, minZ=0, maxZ=7
+  header.set([1, 2, 2, 1, 0, maxZoom], 96); // clustered=1, internal/tile=gzip, mvt, minZ=0, maxZ
   writeFileSync(path, Buffer.concat([header, rootDir, metadata, tileData]));
 }
 
+async function assertRejectsInvalidReleases(overviewDir, rejectDir) {
+  await assert.rejects(() => verifyMapRelease(overviewDir), /fixture manifest/);
+  const ciNamePath = join(rejectDir, 'west-bank-ci.pmtiles');
+  writeValidOverviewPmtiles(ciNamePath);
+  const ciSha = await fileSha256(ciNamePath);
+  buildMapStyles(rejectDir, { kind: 'west-bank', extract: extractSha, pmtiles: '/tiles/west-bank-ci.pmtiles', sha256: ciSha, bytes: statSync(ciNamePath).size });
+  await assert.rejects(() => verifyMapRelease(rejectDir), /west-bank-/);
+  const sparseTmp = join(rejectDir, 'sparse.pmtiles');
+  writeValidOverviewPmtiles(sparseTmp, { maxZoom: 14, tileCount: 999 });
+  const sparseSha = await fileSha256(sparseTmp);
+  const sparsePath = join(rejectDir, `west-bank-${sparseSha}.pmtiles`);
+  renameSync(sparseTmp, sparsePath);
+  buildMapStyles(rejectDir, { kind: 'west-bank', extract: extractSha, pmtiles: `/tiles/west-bank-${sparseSha}.pmtiles`, sha256: sparseSha, bytes: statSync(sparsePath).size });
+  await assert.rejects(() => verifyMapRelease(rejectDir), /Incomplete West Bank tile coverage/);
+}
+
 const tileDir = mkdtempSync(join(tmpdir(), 'wind-wave3a-tiles-'));
+const rejectDir = mkdtempSync(join(tmpdir(), 'wind-wave3a-reject-'));
 const serverDir = mkdtempSync(join(tmpdir(), 'wind-wave3a-server-'));
 let shutdownServer;
 try {
   const pmtilesPath = join(tileDir, 'west-bank-ci.pmtiles');
-  writeMinimalOverviewPmtiles(pmtilesPath);
+  writeValidOverviewPmtiles(pmtilesPath);
+  const archive = await openArchive(pmtilesPath);
+  const archiveHeader = await archive.getHeader();
+  assert.deepEqual([archiveHeader.specVersion, archiveHeader.numAddressedTiles, archiveHeader.numTileEntries, archiveHeader.numTileContents], [3, 1, 1, 1]);
+  const z0Tile = await archive.getZxy(0, 0, 0);
+  assert.ok(z0Tile && Buffer.from(z0Tile.data).equals(SYNTHETIC_MVT_TILE), 'PMTiles v3 archive must serve a readable gzipped MVT tile');
   const manifest = buildMapStyles(tileDir, {
     kind: 'overview',
     pmtiles: '/tiles/west-bank-ci.pmtiles',
@@ -45,6 +83,7 @@ try {
     bytes: statSync(pmtilesPath).size,
     parent: 'test-fixture',
   });
+  await assertRejectsInvalidReleases(tileDir, rejectDir);
   const readTileAsset = urlPath => readFileSync(join(tileDir, urlPath.slice('/tiles/'.length)), 'utf8');
 
   const html = read('public/map.html');
@@ -281,5 +320,6 @@ try {
 } finally {
   await shutdownServer?.();
   rmSync(serverDir, { recursive: true, force: true });
+  rmSync(rejectDir, { recursive: true, force: true });
   rmSync(tileDir, { recursive: true, force: true });
 }

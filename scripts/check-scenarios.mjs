@@ -12,6 +12,7 @@ import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
 import { checkMissingGlyphRange } from './map-assets/browser.mjs';
 import { MAP_WIRE_BUDGET_BYTES, assertMapWireBudget } from './lib/scenario-wire-budget.mjs';
+import { resolveHarnessTilesDir } from './lib/tiles-dir.mjs';
 import { acceptJobLabel, cancelFree, pinLabel, priceLabel, visibleText } from './browser-labels.mjs';
 import { parcelLifecycleTrace } from './lib/parcel-lifecycle-evidence.mjs';
 import { orderRequest, pendingKey } from '../src/booking.ts';
@@ -26,6 +27,11 @@ const output = join(root, parcelOnly ? '.expo/scenarios-parcel' : '.expo/scenari
 mkdirSync(output, { recursive: true });
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'wind-scenarios-')), 'stories.db');
 process.env.WEB_ROOT = join(root, '.expo/location-review-web');
+process.env.WIND_TILES_DIR = resolveHarnessTilesDir({
+  root,
+  label: 'check-scenarios',
+  fallbackDirs: process.argv.includes('--no-build') ? [join(process.env.WEB_ROOT, 'tiles')] : [],
+});
 process.env.WIND_LOCAL_TEST = '1';
 process.env.WIND_IDENTITY_MODE = 'self-service';
 process.env.WIND_ENABLED_SERVICES = parcelOnly ? 'parcel' : 'parcel,ride,freight';
@@ -542,7 +548,7 @@ async function checkMapTransfer(pickup, dropoff) {
   const warmAssetsSecond = await measureFirstPartyMap(false);
   // A route with stop names and an ETA is the page's heaviest cold open: it adds the label face.
   const routeAssets = await measureFirstPartyMap(true, { mode: 'route', language: 'ar', pickup, dropoff, padding: 40 },
-    { labels: { pickup: 'دوار الشهداء', dropoff: 'جامعة بيرزيت' }, eta: '7 دقائق' });
+    { labels: { pickup: 'دوار الشهداء', dropoff: 'جامعة بيرزيت' }, eta: '٧ دقائق' });
   await budgetCtx.close();
 
   assert.ok(coldAssets.length >= 5, `Expected map.html + MapLibre modules on cold open, saw ${coldAssets.length}`);

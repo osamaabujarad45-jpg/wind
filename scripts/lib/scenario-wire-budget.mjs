@@ -14,20 +14,28 @@ function normalizedEncoding(encoding) {
   return encoding == null ? '' : String(encoding).toLowerCase().trim();
 }
 
+export function assetPathname(path) {
+  return typeof path === 'string' ? path.split(/[?#]/, 1)[0] : '';
+}
+
+function hasNoStore(cacheControl) {
+  return typeof cacheControl === 'string' && cacheControl.trim().length > 0 && NO_STORE_RE.test(cacheControl);
+}
+
 export function isIdentityEncoding(encoding) {
   return IDENTITY_ENCODINGS.has(normalizedEncoding(encoding));
 }
 
 export function isPmtilesByteRange(asset) {
-  return typeof asset?.path === 'string' && asset.path.endsWith('.pmtiles') && httpStatus(asset) === 206;
+  return assetPathname(asset?.path).endsWith('.pmtiles') && httpStatus(asset) === 206;
 }
 
 export function isTileManifest(asset) {
-  return asset?.path === '/tiles/manifest.json' && httpStatus(asset) === 200;
+  return assetPathname(asset?.path) === '/tiles/manifest.json' && httpStatus(asset) === 200;
 }
 
 export function isPrecompressedBinaryAsset(path) {
-  return typeof path === 'string' && PRECOMPRESSED_BINARY_RE.test(path);
+  return PRECOMPRESSED_BINARY_RE.test(assetPathname(path));
 }
 
 function checkPmtilesEncoding(asset, encoding) {
@@ -38,7 +46,7 @@ function checkPmtilesEncoding(asset, encoding) {
 function checkManifestEncoding(asset, encoding) {
   if (encoding === 'br') return null;
   if (!isIdentityEncoding(encoding)) return `Unexpected encoding for /tiles/manifest.json: ${encoding}`;
-  if (asset.cacheControl === undefined || NO_STORE_RE.test(asset.cacheControl)) return null;
+  if (hasNoStore(asset.cacheControl)) return null;
   return `Uncompressed /tiles/manifest.json must be served with Cache-Control: no-store (got ${JSON.stringify(asset.cacheControl)})`;
 }
 

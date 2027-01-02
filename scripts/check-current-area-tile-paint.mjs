@@ -25,7 +25,14 @@ const style=origin=>({version:8,sources:{openmaptiles:{type:'vector',minzoom:Z,m
 const tpms=()=>Math.round(performance.timeOrigin+performance.now());
 const cases=[['cached',[711,1138],[375,669]],['horizontal',[320,568],[568,320]],['vertical',[568,320],[320,568]]];
 const MIME={html:'text/html; charset=utf-8',js:'text/javascript',mjs:'text/javascript',css:'text/css',woff2:'font/woff2',ttf:'font/ttf'};
-const mapAsset = path => ['/map.html', '/map-style-v1.mjs', '/tiles/manifest.json'].includes(path)
+const fixtureManifest = {
+  kind: 'fixture',
+  dayStyle: '/tiles/style-day-fixture.json',
+  nightStyle: '/tiles/style-night-fixture.json',
+  dayStyleEn: '/tiles/style-day-en-fixture.json',
+  nightStyleEn: '/tiles/style-night-en-fixture.json',
+};
+const mapAsset = path => ['/map.html', '/map-style-v1.mjs'].includes(path)
   || path.startsWith('/vendor/') || path.startsWith('/fonts/');
 let active=null;
 const http=createServer(async(req,res)=>{
@@ -56,6 +63,7 @@ await new Promise(ok=>http.listen(0,'127.0.0.1',ok));
 const origin='http://127.0.0.1:'+http.address().port;
 function fixtureRequest(route, external) {
   const { origin: host, pathname, protocol } = new URL(route.request().url());
+  if (host === origin && pathname === '/tiles/manifest.json') return route.fulfill({ json: fixtureManifest, headers: { 'cache-control': 'no-store' } });
   if (host === origin && pathname.startsWith('/tiles/style-')) return route.fulfill({ json: style(origin) });
   if (host === origin || ['blob:', 'data:'].includes(protocol)) return route.continue();
   external.push(host + pathname);

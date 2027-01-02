@@ -9,10 +9,17 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { checkBudget, median } from './web-speed-budget.mjs';
+import { resolveHarnessTilesDir } from './lib/tiles-dir.mjs';
 
 const reference = process.argv.includes('--baseline');
 const origin = 'http://127.0.0.1:4319';
 const root = resolve('dist');
+const repoRoot = resolve(import.meta.dirname, '..');
+const tilesDir = resolveHarnessTilesDir({
+  root: repoRoot,
+  label: 'check-web-speed',
+  fallbackDirs: process.argv.includes('--no-build') ? [join(root, 'tiles')] : [],
+});
 const local = file => import(pathToFileURL(resolve(file)).href);
 const profile = { cpu: 4, latency: 150, bitsPerSecond: 1_600_000 };
 if (!process.argv.includes('--no-build')) {
@@ -23,7 +30,7 @@ if (!process.argv.includes('--no-build')) {
 }
 const dbDir = mkdtempSync(join(tmpdir(), 'wind-web-speed-'));
 for (const key of ['WIND_DATABASE_URL', 'WIND_POSTGRES_TEST_ONLY', 'WIND_POSTGRES_TEST_SCHEMA', 'DATABASE_URL']) delete process.env[key];
-Object.assign(process.env, { NODE_ENV: 'test', DB_PATH: join(dbDir, 'speed.db'), WEB_ROOT: root, WIND_IDENTITY_MODE: 'self-service' });
+Object.assign(process.env, { NODE_ENV: 'test', DB_PATH: join(dbDir, 'speed.db'), WEB_ROOT: root, WIND_TILES_DIR: tilesDir, WIND_IDENTITY_MODE: 'self-service' });
 const { server, db } = await local('server/main.ts');
 const { copy } = await local('src/copy.ts');
 await new Promise(resolve => server.listen(4319, '127.0.0.1', resolve));

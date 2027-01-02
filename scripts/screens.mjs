@@ -18,6 +18,7 @@ import { dirname, extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mapTiles } from '../server/http/map-tiles.ts';
 import { assertVisibleMapNotOccluded, renderedBasemap } from './map-assets/browser.mjs';
+import { readTilesManifest, resolveHarnessTilesDir } from './lib/tiles-dir.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const { colors } = JSON.parse(readFileSync(join(root, 'design', 'tokens.json'), 'utf8'));
@@ -31,6 +32,15 @@ const API_PORT = Number(process.env.SCREENS_API_PORT) || 4100, WEB_PORT = Number
 const webDir = join(root, '.screens', 'web');
 const outDir = join(root, 'docs', 'screens');
 const phone = { width: audit ? 360 : 390, height: 844 };
+// Fail fast before seeding or exporting: the tiny overview archive only exercises
+// transport and must never stand in for real streets at a pickup, route, or sheet.
+const captureTiles = resolveHarnessTilesDir({
+  root,
+  label: 'screens',
+  fallbackDirs: args.includes('--no-build') ? [join(webDir, 'tiles')] : [],
+});
+const mapManifest = readTilesManifest(captureTiles);
+assert.ok(['cameras', 'west-bank'].includes(mapManifest.kind), 'Set WIND_TILES_DIR to a camera cut or full West Bank release for screenshots');
 
 // ---------- 1. throwaway API with seeded data ----------
 const dbDir = mkdtempSync(join(tmpdir(), 'wind-screens-'));
@@ -401,11 +411,6 @@ if (!args.includes('--no-build') || !existsSync(join(webDir, 'index.html'))) {
   });
   if (built.status !== 0) throw new Error('expo export failed');
 }
-// The tiny checked-in archive only exercises the transport. Never accept it
-// as evidence of real streets at a pickup, on a route or underneath a sheet.
-const captureTiles = process.env.WIND_TILES_DIR || join(webDir, 'tiles');
-const mapManifest = JSON.parse(readFileSync(join(captureTiles, 'manifest.json'), 'utf8'));
-assert.ok(['cameras', 'west-bank'].includes(mapManifest.kind), 'Set WIND_TILES_DIR to a camera cut or full West Bank release for screenshots');
 const serveCaptureTiles = await mapTiles({ webRoot: webDir, production: false, external: captureTiles });
 
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.ttf': 'font/ttf', '.ico': 'image/x-icon', '.json': 'application/json', '.webp': 'image/webp', '.woff2': 'font/woff2' };

@@ -12,6 +12,7 @@ export const repeatLimit = 900;
 // The map iframe is a separate cold lane. Its Brotli transfer is measured independently from Expo's app bundle.
 export const mapJsLimit = 55 * 1024;
 
+// Enforced once the baseline is refreshed post-Phase-3 (docs/quality/web-speed-baseline.json still records pre-split 290,566 B).
 function checkMapJsLimit(screen, before, after, failures) {
   if (!(before.mapJs > 0 && before.mapJs <= mapJsLimit)) return;
   if (after.mapJs > 0 && after.mapJs <= mapJsLimit) return;
