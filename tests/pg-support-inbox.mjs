@@ -194,9 +194,22 @@ async function verifyTicket51Postgres({ f, grant, say, closeOn }) {
   assert.equal(reopenedClaimant.thread.closedAt, null);
   assert.equal(reopenedClaimant.messages.length, 2);
 
-  // Racing dispute resolve across two processes retains exact actor & resolution.
+  // Racing dispute resolve across two processes retains exact actor & resolution, with deadline, overflow ID & negative controls.
+  const DAY = 24 * HOUR;
+  await f.call('/orders/99999999999999999999/dispute', { token: claimant.token, body: { reason: 'Overflow order id check' }, expect: 404 });
+  await f.call('/orders/abc/dispute', { token: claimant.token, body: { reason: 'Non-numeric order id check' }, expect: 404 });
+  await f.call('/admin/disputes/99999999999999999999/resolve', { token: supportOp.token, body: { resolution: 'Overflow dispute id' }, expect: 404 });
+  await f.call('/admin/disputes/abc/resolve', { token: supportOp.token, body: { resolution: 'Non-numeric dispute id' }, expect: 404 });
+  const expiredOrder = await f.book({}, claimant);
+  await f.db.run("UPDATE orders SET driver_id = ?, status = 'completed', completed_at = ?, updated_at = ? WHERE id = ?", f.d1.user.id, now - 8 * DAY, now - 8 * DAY, expiredOrder.id);
+  const expiredRes = await f.call(`/orders/${expiredOrder.id}/dispute`, { token: claimant.token, body: { reason: 'Too late after eight days' }, expect: 409 });
+  assert.equal(expiredRes.error, 'cannot_dispute');
   await f.call(`/orders/${caseOrder.id}/dispute`, { token: outsider.token, body: { reason: 'Cross order dispute denied' }, expect: 404 });
   await f.call(`/orders/${caseOrder.id}/dispute`, { token: claimant.token, body: { reason: 'Seal broken on arrival' } });
+  const conflictDispute = await f.call(`/orders/${caseOrder.id}/dispute`, { token: claimant.token, body: { reason: 'Different reason after open' }, expect: 409 });
+  assert.equal(conflictDispute.error, 'dispute_exists');
+  await f.db.run('UPDATE orders SET completed_at = ? WHERE id = ?', now - 8 * DAY, caseOrder.id);
+  assert.equal((await f.call(`/orders/${caseOrder.id}/dispute`, { token: claimant.token, body: { reason: 'Seal broken on arrival' } })).dispute.reason, 'Seal broken on arrival');
   const d = (await f.call('/admin/disputes', { token: supportOp.token })).find(x => x.orderId === caseOrder.id);
   const winners = (await Promise.all([
     f.call(`/admin/disputes/${d.id}/resolve`, { token: supportOp.token, body: { resolution: 'Support Op confirmed damage' } }).then(() => supportOp.user.id, () => null),
@@ -206,6 +219,15 @@ async function verifyTicket51Postgres({ f, grant, say, closeOn }) {
   const resolved = (await f.call('/admin/disputes', { token: supportOp.token })).find(x => x.id === d.id);
   assert.equal(resolved.resolvedBy, winners[0]);
   assert.equal(resolved.resolvedByName, winners[0] === supportOp.user.id ? 'Support Op' : 'Platform Op');
+  const auditEvent = await f.db.one("SELECT actor_id, detail FROM security_events WHERE order_id = ? AND action = 'DISPUTE_RESOLVED' ORDER BY id DESC LIMIT 1", caseOrder.id);
+  assert.equal(auditEvent.actor_id, winners[0]);
+  assert.equal(JSON.parse(auditEvent.detail).resolution, resolved.resolution);
   assert.equal((await f.call(`/orders/${caseOrder.id}`, { token: claimant.token })).dispute.resolution, resolved.resolution);
-  assert.ok(await say(f.call, claimant, 'Thanks for checking'));
+  assert.equal((await f.call(`/orders/${outsiderOrder.id}`, { token: outsider.token })).dispute, null);
+  assert.equal((await f.db.one('SELECT COUNT(*) n FROM push_subscriptions WHERE user_id = ?', claimant.user.id)).n, 0);
+  // Once closed and claimant starts a newer thread, reopening the old disconnected thread is refused across processes.
+  await f.call(`/admin/support/${caseThreadId}/close`, { token: supportOp.token, body: { seen: Number.MAX_SAFE_INTEGER } });
+  const freshThread = await say(f.call, claimant, 'Thanks for checking');
+  assert.notEqual(freshThread.thread.id, caseThreadId);
+  await f.other(`/admin/support/${caseThreadId}/reopen`, { token: f.admin.token, body: {}, expect: 409 });
 }

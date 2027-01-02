@@ -67,7 +67,7 @@ import { registerOfferRoutes } from './domain/offers.ts';
 import { registerCashOpsRoutes } from './domain/cash-ops.ts';
 import { registerMarketRoutes } from './domain/markets.ts';
 import { registerWalletRoutes } from './domain/wallet.ts';
-import { registerSupportRoutes } from './domain/support.ts';
+import { positiveId, registerSupportRoutes } from './domain/support.ts';
 import { escalateOpenIncidents, incidentOwner, loadIncidentStates, registerSafetyRoutes } from './domain/safety.ts';
 import { doorCash } from './domain/door-cash.ts';
 import { nextAssignedAt, registerAdminAssignRoutes } from './domain/admin-assign.ts';
@@ -4200,7 +4200,8 @@ async function trackView(token: string) {
 // decision only; refunds and cash corrections belong to cash settlement.
 route('POST', '/api/orders/:id/dispute', async ({ user, params, body }) => {
   if (user.accountMode) need(user, 'customer');
-  const r = (await one('SELECT * FROM orders WHERE id = ? AND customer_id = ?', Number(params[0]), user.id)) ?? fail(404, 'not_found');
+  const orderId = positiveId(params[0]) ?? fail(404, 'not_found');
+  const r = (await one('SELECT * FROM orders WHERE id = ? AND customer_id = ?', orderId, user.id)) ?? fail(404, 'not_found');
   const reason = text(body.reason, 1000);
   if (reason.length < 10) fail(400, 'invalid_input');
   // One dispute per order. A double tap or a resend after a lost reply (same customer, same reason) gets the dispute it
@@ -4247,7 +4248,8 @@ route('POST', '/api/admin/disputes/:id/resolve', async ({ user, params, body }) 
   const credit = body.creditShekels == null ? null : Number.isInteger(body.creditShekels) && body.creditShekels >= 1 && body.creditShekels <= 50
     ? body.creditShekels as number : fail(400, 'invalid_input');
   needStaff(await staffActor(persistence, user), fail, ...(credit ? ['finance'] : ['support', 'finance']));
-  const dispute = (await one('SELECT * FROM order_disputes WHERE id = ?', Number(params[0]))) ?? fail(404, 'not_found');
+  const disputeId = positiveId(params[0]) ?? fail(404, 'not_found');
+  const dispute = (await one('SELECT * FROM order_disputes WHERE id = ?', disputeId)) ?? fail(404, 'not_found');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
     needStaff(await staffActor(persistence, user, true), fail, ...(credit ? ['finance'] : ['support', 'finance']));

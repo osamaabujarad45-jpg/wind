@@ -62,7 +62,7 @@ export const maskPhone = (phone: unknown) => {
 };
 const tagsOf = (value: unknown) => String(value ?? '').split(',').filter(Boolean);
 const canonicalTags = (tags: string[]) => SUPPORT_TAGS.filter(tag => tags.includes(tag));
-const positiveId = (value: unknown) => {
+export const positiveId = (value: unknown) => {
   const id = Number(value);
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 };

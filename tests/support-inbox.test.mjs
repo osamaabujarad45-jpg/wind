@@ -310,9 +310,24 @@ async function verifyDisputeAndInboxTicket51({ call, db, promote, remindSupport,
   assert.equal(reopenedRead.thread.orderId, caseOrder.id);
   assert.equal(reopenedRead.messages.length, 3);
 
-  // Order dispute race & actor retention + cross-order negative control.
+  // Order dispute race & actor retention + deadline, overflow ID & cross-order negative controls.
+  const DAY = 24 * HOUR;
+  await call('/orders/99999999999999999999/dispute', { token: claimant.token, body: { reason: 'Overflow order id check' }, expect: 404 });
+  await call('/orders/abc/dispute', { token: claimant.token, body: { reason: 'Non-numeric order id check' }, expect: 404 });
+  await call('/admin/disputes/99999999999999999999/resolve', { token: admin.token, body: { resolution: 'Overflow dispute id' }, expect: 404 });
+  await call('/admin/disputes/abc/resolve', { token: admin.token, body: { resolution: 'Non-numeric dispute id' }, expect: 404 });
+  const expiredOrder = await call('/orders', { token: claimant.token, body: { ...priced, detail: 'Expired dispute box' } });
+  db.prepare("UPDATE orders SET status = 'completed', completed_at = ?, updated_at = ? WHERE id = ?").run(now - 8 * DAY, now - 8 * DAY, expiredOrder.id);
+  const expiredRes = await call(`/orders/${expiredOrder.id}/dispute`, { token: claimant.token, body: { reason: 'Too late after eight days' }, expect: 409 });
+  assert.equal(expiredRes.error, 'cannot_dispute');
   await call(`/orders/${caseOrder.id}/dispute`, { token: outsider.token, body: { reason: 'Trying to file on another order' }, expect: 404 });
   await call(`/orders/${caseOrder.id}/dispute`, { token: claimant.token, body: { reason: 'Corner crushed during delivery' } });
+  const conflictDispute = await call(`/orders/${caseOrder.id}/dispute`, { token: claimant.token, body: { reason: 'Different reason after open' }, expect: 409 });
+  assert.equal(conflictDispute.error, 'dispute_exists');
+  // Same-reason replay succeeds even after the 7-day window closes.
+  db.prepare('UPDATE orders SET completed_at = ? WHERE id = ?').run(now - 8 * DAY, caseOrder.id);
+  const replayedDispute = await call(`/orders/${caseOrder.id}/dispute`, { token: claimant.token, body: { reason: 'Corner crushed during delivery' } });
+  assert.equal(replayedDispute.dispute.reason, 'Corner crushed during delivery');
   const disputeRow = (await call('/admin/disputes', { token: admin.token })).find(d => d.orderId === caseOrder.id);
   const disputeRace = await Promise.all([
     call(`/admin/disputes/${disputeRow.id}/resolve`, { token: admin.token, body: { resolution: 'Verified photo from Admin One' } }).then(() => admin.user.id, () => null),
@@ -324,9 +339,19 @@ async function verifyDisputeAndInboxTicket51({ call, db, promote, remindSupport,
   assert.equal(resolved.resolvedBy, winners[0]);
   assert.equal(resolved.resolvedByName, winners[0] === admin.user.id ? 'Admin' : 'Admin Two');
   assert.equal(resolved.resolution, winners[0] === admin.user.id ? 'Verified photo from Admin One' : 'Verified call from Admin Two');
+  const auditEvent = db.prepare("SELECT actor_id, order_id, detail FROM security_events WHERE order_id = ? AND action = 'DISPUTE_RESOLVED' ORDER BY id DESC LIMIT 1").get(caseOrder.id);
+  assert.equal(auditEvent.actor_id, winners[0]);
+  assert.equal(JSON.parse(auditEvent.detail).resolution, resolved.resolution);
   const claimantOrder = await call(`/orders/${caseOrder.id}`, { token: claimant.token });
   assert.equal(claimantOrder.dispute.status, 'resolved');
   assert.equal(claimantOrder.dispute.reason, 'Corner crushed during delivery');
   assert.equal(claimantOrder.dispute.resolution, resolved.resolution);
+  assert.equal((await call(`/orders/${otherOrder.id}`, { token: outsider.token })).dispute, null);
   await call(`/orders/${caseOrder.id}`, { token: outsider.token, expect: 404 });
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM push_subscriptions WHERE user_id = ?').get(claimant.user.id).n, 0);
+  // Once closed and the claimant starts a newer thread, reopening the old disconnected thread is refused.
+  await call(`/admin/support/${caseThreadId}/close`, { token: admin.token, body: { seen: Number.MAX_SAFE_INTEGER } });
+  const freshThread = await say(claimant.token, 'New conversation after close');
+  assert.notEqual(freshThread.thread.id, caseThreadId);
+  await call(`/admin/support/${caseThreadId}/reopen`, { token: admin2.token, body: {}, expect: 409 });
 }
