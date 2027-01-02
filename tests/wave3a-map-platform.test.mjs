@@ -284,7 +284,7 @@ try {
   const metro = read('metro.config.js');
   for (const anchor of ['build/react-navigation/native-stack/views/NativeStackView.native.js', 'build/react-navigation/native-stack/views/NativeStackView.js', 'build/react-navigation/bottom-tabs/views/BottomTabView.js'])
     assert.ok(metro.includes(anchor), `Metro keeps the router anchor ${anchor}`);
-  assert.match(metro, /(?:platform === 'android' \|\| platform === 'web'|platform !== 'android' && platform !== 'web')/, 'Metro applies router pass-through on web');
+  assert.match(metro, /function resolveMapTouchRedirect\([^)]*\)\s*\{\s*if \(platform !== 'android' && platform !== 'web'\) return null;/, 'Metro applies router pass-through on web');
   assert.match(metro, /request: '\.\/ScreenFallback'/, 'Metro redirects the web bottom-tab fallback');
   const navigationPassThrough = read('src/nav-pass-through.tsx');
   assert.match(navigationPassThrough, /hasPassThroughChild/);
