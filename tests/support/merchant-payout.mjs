@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { parseExpectedTermsVersion } from '../../server/domain/merchant-payout-terms.ts';
 import { parsePayoutTerms, payoutBlocker } from '../../src/merchant-payout-rules.ts';
 
 export const bankTerms = {
@@ -51,7 +52,15 @@ export function noPayoutData(payload) {
   assert.doesNotMatch(JSON.stringify(payload), /QA-PRIVATE-IBAN|bank_transfer|payout_?(channel|frequency|min|account|terms)|lastPayoutAt/i);
 }
 
+export const badTermsVersions = ['2', null, -1, 1.5, 'NaN'];
+
 export function checkIntervals() {
+  const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+  for (const bad of [NaN, Infinity, -Infinity, ...badTermsVersions]) {
+    assert.throws(() => parseExpectedTermsVersion(bad, fail), error => error.status === 400 && error.message === 'invalid_input');
+  }
+  assert.equal(parseExpectedTermsVersion(undefined, fail), undefined);
+  assert.equal(parseExpectedTermsVersion(0, fail), 0);
   for (const invalid of [{ payoutMinAgorot: 100.5 }, { payoutMinAgorot: '100' }, { payoutFrequency: 'daily' },
     { payoutChannel: 'wire' }, { payoutAccountRef: null }, { payoutAccountRef: 'A'.repeat(121) }]) {
     assert.equal(parsePayoutTerms({ ...bankTerms, ...invalid }), null);
@@ -111,12 +120,26 @@ export async function checkLegacyTerms({ call, err, admin, db, merchantId }) {
   assert.equal(verified.payoutTermsVersion, 2);
   assert.equal(verified.payoutAccountRef, bankTerms.payoutAccountRef);
   await err(path + '/payout', { token, body: { ...missing, requestId: missing.requestId.toUpperCase() } }, 409, 'terms_missing');
-  for (const badVersion of ['2', null, -1, 1.5]) {
+  for (const badVersion of badTermsVersions) {
     await err(path, { token, body: { ...bankTerms, verifyPayout: true, expectedTermsVersion: badVersion } }, 400, 'invalid_input');
+    await err(path, { token, body: { expectedTermsVersion: badVersion } }, 400, 'invalid_input');
     const badReq = randomUUID();
     await err(path + '/payout', { token, body: { ...missing, requestId: badReq, expectedTermsVersion: badVersion } }, 400, 'invalid_input');
     assert.equal(await db.one('SELECT 1 FROM shop_money_refusals WHERE request_id = ?', badReq.toLowerCase()), undefined,
       `malformed expectedTermsVersion ${String(badVersion)} must not record a refusal`);
+    await err(path + '/payout', { token, body: { ...missing, expectedTermsVersion: badVersion } }, 400, 'invalid_input');
+  }
+  if (db.backend === 'postgres') {
+    const duty = role => db.atomic({ purpose: 'test' }, () => db.run('UPDATE users SET staff_role = ? WHERE id = ?', role, admin.user.id));
+    await duty('support');
+    try {
+      for (const badVersion of badTermsVersions) {
+        const supportBadReq = randomUUID();
+        await err(path + '/payout', { token, body: { ...missing, requestId: supportBadReq, expectedTermsVersion: badVersion } }, 400, 'invalid_input');
+        assert.equal(await db.one('SELECT 1 FROM shop_money_refusals WHERE request_id = ?', supportBadReq.toLowerCase()), undefined,
+          `support retry with malformed expectedTermsVersion ${String(badVersion)} must not record a refusal`);
+      }
+    } finally { await duty(null); }
   }
   const stale = { ...missing, requestId: randomUUID(), expectedTermsVersion: 1 };
   await err(path + '/payout', { token, body: stale }, 409, 'terms_stale');
@@ -125,4 +148,13 @@ export async function checkLegacyTerms({ call, err, admin, db, merchantId }) {
   await err(path + '/payout', { token, body: belowMin }, 409, 'payout_under_minimum');
   await err(path + '/payout', { token, body: { ...belowMin, requestId: belowMin.requestId.toUpperCase() } }, 409, 'payout_under_minimum');
   await err(path + '/payout', { token, body: { ...belowMin, amountAgorot: 100 } }, 409, 'idempotency_conflict');
+}
+
+export async function checkMalformedPayoutReplay({ err, admin, merchantId, requestId, amountAgorot, reference }) {
+  for (const badVersion of badTermsVersions) {
+    await err(`/admin/merchants/${merchantId}/payout`, {
+      token: admin.token,
+      body: { requestId, amountAgorot, reference, expectedTermsVersion: badVersion },
+    }, 400, 'invalid_input');
+  }
 }

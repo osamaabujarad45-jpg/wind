@@ -97,7 +97,7 @@ async function retainDenial({ db }: Context, { actor, kind, targetId, body }: Mo
 async function lockForDecision<T>(target: MoneyTarget<T>): Promise<{ locked: T } | { error: 'forbidden' }> {
   try { return { locked: await target.lock() }; }
   catch (error) {
-    if (!forbidden(error) || !legacyAdminCommand(target)) throw error;
+    if (!forbidden(error)) throw error;
     return { error: 'forbidden' };
   }
 }
@@ -126,7 +126,7 @@ export async function moneyDecision<T>(ctx: Context, transaction: Transaction, t
     // Gate schema readiness before retainDenial, saved-refusal lookup, or pre-migration replay.
     if (target.ready) await target.ready();
     if ('error' in attempt) {
-      await retainDenial(ctx, target);
+      if (legacyAdminCommand(target)) await retainDenial(ctx, target);
       return attempt;
     }
     const key = [actorId, kind, targetId, shopMoneyId(body, actorId, kind, ctx.fail)];

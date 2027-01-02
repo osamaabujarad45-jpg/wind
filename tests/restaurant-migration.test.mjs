@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startApiProcess } from './support/api-process.mjs';
 import { merchantsTable, rebuildMerchantsTable } from '../server/db/sqlite-shop.ts';
+import { parseSqliteTableDdl } from '../server/db/sqlite-ddl.ts';
 
 const path = join(await mkdtemp(join(tmpdir(), 'wind-restaurant-')), 'synthetic.sqlite');
 const merchantsSql = db => String(db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'merchants'").get().sql);
@@ -135,7 +136,7 @@ assert.equal(db.prepare('SELECT legacy_tier FROM merchants WHERE id = ?').get(cu
 assert.throws(() => db.prepare("UPDATE merchants SET legacy_tier = 'bronze' WHERE id = ?").run(customShop), /CHECK/, 'unknown column CHECK constraint survives rebuild');
 db.close();
 
-// 6. A table-level CHECK constraint that cannot be safely preserved fails closed.
+// 6. A table-level CHECK constraint (including comment-prefixed) fails closed, and missing DDL throws fail-closed.
 const tableCheckDb = new DatabaseSync(':memory:');
 tableCheckDb.exec(`CREATE TABLE merchants (
   id INTEGER PRIMARY KEY, owner_user_id INTEGER NOT NULL, name TEXT NOT NULL,
@@ -148,4 +149,20 @@ tableCheckDb.exec(`CREATE TABLE merchants (
 )`);
 assert.throws(() => rebuildMerchantsTable(tableCheckDb), /CHECK/, 'table-level CHECK fails closed');
 tableCheckDb.close();
-console.log('Restaurant migration: old merchants table rebuilt once with rows, ids, payout columns, custom CHECKs and references kept; table-level CHECK fails closed; second start is a no-op');
+
+const commentedCheckDb = new DatabaseSync(':memory:');
+commentedCheckDb.exec(`CREATE TABLE merchants (
+  id INTEGER PRIMARY KEY, owner_user_id INTEGER NOT NULL, name TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('grocery','bakery','goods')), city TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, phone TEXT,
+  status TEXT NOT NULL CHECK (status IN ('pending','active','paused')), paused_new INTEGER NOT NULL DEFAULT 0,
+  min_order_agorot INTEGER NOT NULL, delivery_fee_agorot INTEGER NOT NULL, service_fee_agorot INTEGER NOT NULL,
+  commission_bps INTEGER NOT NULL, prep_minutes INTEGER NOT NULL, licence_no TEXT NOT NULL, licence_expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+  /* legacy limit */ CHECK (min_order_agorot <= 100000)
+)`);
+assert.throws(() => rebuildMerchantsTable(commentedCheckDb), /CHECK/, 'comment-prefixed table-level CHECK fails closed');
+commentedCheckDb.close();
+
+assert.throws(() => parseSqliteTableDdl(undefined), /missing schema DDL/, 'missing DDL throws fail-closed');
+assert.throws(() => parseSqliteTableDdl({ sql: '   ' }), /missing schema DDL/, 'blank DDL throws fail-closed');
+console.log('Restaurant migration: old merchants table rebuilt once with rows, ids, payout columns, custom CHECKs and references kept; table-level CHECK (incl. commented) and missing DDL fail closed; second start is a no-op');

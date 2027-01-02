@@ -75,11 +75,11 @@ export function parseExpectedTermsVersion(value: unknown, fail: ShopDeps['fail']
 
 export async function verifyMerchantTerms(ctx: Context, change: { merchant: Row; body: Row; status: string; now: number }) {
   const { merchant, body, status, now } = change;
+  const expectedTermsVersion = parseExpectedTermsVersion(body.expectedTermsVersion, ctx.fail);
   const submitted = hasPayoutInput(body);
   const approving = merchant.status === 'pending' && status === 'active';
   if (!submitted && !approving) return;
   await requirePayoutTermsReady(ctx);
-  const expectedTermsVersion = parseExpectedTermsVersion(body.expectedTermsVersion, ctx.fail);
   if (expectedTermsVersion !== undefined && expectedTermsVersion !== Number(merchant.payout_terms_version ?? 0)) {
     ctx.fail(409, 'terms_stale');
   }

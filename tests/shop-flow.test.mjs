@@ -15,7 +15,7 @@ import { merchantCommission } from '../src/merchant-order-state.ts';
 import { city, commissionOn, defaultSettings, goodsCapFor } from '../src/model.ts';
 import { apiCaller, assertDamageCaught, assertShiftMatchesApp } from './support/api.mjs';
 import { privateControlProxy } from './support/control-proxy.mjs';
-import { backdatePayouts, bankTerms, checkIntervals, checkLegacyTerms, checkPayoutApplication, noPayoutData } from './support/merchant-payout.mjs';
+import { backdatePayouts, bankTerms, checkIntervals, checkLegacyTerms, checkMalformedPayoutReplay, checkPayoutApplication, noPayoutData } from './support/merchant-payout.mjs';
 import { checkMoneyLogout, checkShopMoney } from './support/shop-money.mjs';
 import { checkRefundCustody } from './support/shop-refund.mjs';
 import { checkCancellationRequests } from './support/shop-cancellation.mjs';
@@ -626,6 +626,7 @@ try {
   assert.equal(typeof (await call('/admin/merchants', { token: admin.token })).merchants.find(m => m.id === merchantId).lastPayoutAt, 'number');
   assert.equal(statement.balanceAgorot, 0);
   assert.equal((await call(`/admin/merchants/${merchantId}/payout`, { token: admin.token, body: { amountAgorot: goods - 300, reference: 'BANK-2', requestId: payoutId } })).balanceAgorot, 0, 'a retried payout is not paid twice');
+  await checkMalformedPayoutReplay({ err, admin, merchantId, requestId: payoutId, amountAgorot: goods - 300, reference: 'BANK-2' });
 
   // ---- ratings, each party once (CON-08) ----
   await call(`/orders/${order.id}/shop/rate`, { token: customer.token, body: { rating: 5 } });

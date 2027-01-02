@@ -67,7 +67,7 @@ try {
   const staff = await call('/auth/register', { body: { phone: '0599640009', name: 'Staff V64', password: 'synthetic-v64-password' } });
   await promote('0599640009');
   staff.token = (await call('/auth/login', { body: { phone: '0599640009', password: 'synthetic-v64-password' } })).token;
-  for (const role of ['support', 'dispatcher']) {
+  for (const role of ['support', 'dispatcher', 'driver_reviewer', 'safety']) {
     await persistence.run('UPDATE users SET staff_role = ? WHERE id = ?', role, staff.user.id);
     const body = await call('/admin/merchants', { token: staff.token });
     const row = body.merchants.find(item => item.id === legacy.id);
@@ -209,14 +209,23 @@ try {
     assert.equal(await persistence.one('SELECT 1 FROM shop_money_refusals WHERE request_id = ?', pre77Req.toLowerCase()), undefined, '503 must not persist a durable refusal');
 
     // Legacy support/dispatcher retries must fail closed with 503 before retainDenial writes a forbidden refusal.
-    for (const [role, reqId] of [['support', pre77SupportLegacyReq], ['dispatcher', pre77DispatchLegacyReq]]) {
+    for (const [role, reqId, reference] of [['support', pre77SupportLegacyReq, 'PRE77-SUPP'], ['dispatcher', pre77DispatchLegacyReq, 'PRE77-DISP']]) {
       await persistence.run('UPDATE users SET staff_role = ? WHERE id = ?', role, staff.user.id);
       const staffErr = await call(`/admin/merchants/${pre77ShopId}/payout`, { token: staff.token, expect: 503, body: {
-        requestId: reqId, amountAgorot: 100, reference: 'PRE77-SUPP',
+        requestId: reqId, amountAgorot: 100, reference,
       } });
       assert.equal(staffErr.error, 'service_unavailable');
       assert.equal(await persistence.one('SELECT 1 FROM shop_money_refusals WHERE request_id = ?', reqId.toLowerCase()), undefined, `PG76 ${role} payout must not poison shop_money_refusals`);
     }
+    // Non-legacy unauthorized payout call must also fail closed with 503 (not 403) with zero refusal row on PG76.
+    const pre77GuardedReq = randomUUID();
+    await persistence.run("UPDATE users SET staff_role = 'support' WHERE id = ?", staff.user.id);
+    const guardedErr = await call(`/admin/merchants/${pre77ShopId}/payout`, { token: staff.token, expect: 503, body: {
+      moneyRequestId: pre77GuardedReq, acceptUntil: Date.now() + 60_000, expectedActorId: staff.user.id,
+      amountAgorot: 100, reference: 'PRE77-GUARDED',
+    } });
+    assert.equal(guardedErr.error, 'service_unavailable');
+    assert.equal(await persistence.one('SELECT 1 FROM shop_money_refusals WHERE request_id = ?', pre77GuardedReq.toLowerCase()), undefined, 'PG76 non-legacy unauthorized payout must not write a refusal');
     // Pre-77 ledger replay and saved-refusal replay must both fail closed with 503 on PG76.
     const replayErr = await call(`/admin/merchants/${pre77ShopId}/payout`, { token: admin.token, expect: 503, body: {
       requestId: pre77ReceiptId, amountAgorot: 500, reference: 'PRE77-REF',
@@ -257,6 +266,11 @@ try {
     requestId: pre77SupportLegacyReq, amountAgorot: 100, reference: 'PRE77-SUPP',
   } });
   assert.equal(retried.balanceAgorot, 400);
+  await backdatePayouts(persistence, pre77ShopId);
+  const retriedDispatch = await call(`/admin/merchants/${pre77ShopId}/payout`, { token: staff.token, body: {
+    requestId: pre77DispatchLegacyReq, amountAgorot: 100, reference: 'PRE77-DISP',
+  } });
+  assert.equal(retriedDispatch.balanceAgorot, 300);
 
   console.log('PG v64 migration: merchant_kds_state, user_pair_blocks, staff payout privacy, pre-77 guard, and account erasure passed');
 } finally {

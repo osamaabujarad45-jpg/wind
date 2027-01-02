@@ -42,9 +42,41 @@ function handleParenClose(state: ScanState) {
   return false;
 }
 
+function skipLineComment(state: ScanState) {
+  const end = state.sql.indexOf('\n', state.pos + 2);
+  state.pos = end < 0 ? state.sql.length : end + 1;
+}
+
+function skipBlockComment(state: ScanState) {
+  const end = state.sql.indexOf('*/', state.pos + 2);
+  if (end < 0) throw new Error('Cannot safely rebuild merchants table: unterminated comment in schema DDL');
+  state.pos = end + 2;
+}
+
+function skipCommentAt(state: ScanState) {
+  if (state.sql.startsWith('--', state.pos)) { skipLineComment(state); return true; }
+  if (state.sql.startsWith('/*', state.pos)) { skipBlockComment(state); return true; }
+  return false;
+}
+
+function skipNonCode(state: ScanState) {
+  if (skipCommentAt(state)) return true;
+  if (quoteChars.has(state.sql[state.pos])) { skipQuoted(state); return true; }
+  return false;
+}
+
+function stripLeadingTrivia(text: string) {
+  const state: ScanState = { sql: text, pos: 0, depth: 0, start: 0, clauses: [] };
+  while (state.pos < text.length) {
+    if (/\s/.test(text[state.pos])) { state.pos++; continue; }
+    if (!skipCommentAt(state)) break;
+  }
+  return text.slice(state.pos);
+}
+
 function stepClause(state: ScanState) {
+  if (skipNonCode(state)) return false;
   const ch = state.sql[state.pos];
-  if (quoteChars.has(ch)) { skipQuoted(state); return false; }
   if (ch === '(') { state.depth++; state.pos++; return false; }
   if (ch === ')') {
     const done = handleParenClose(state);
@@ -56,9 +88,18 @@ function stepClause(state: ScanState) {
   return false;
 }
 
+function findColumnListOpen(sql: string) {
+  const state: ScanState = { sql, pos: 0, depth: 0, start: 0, clauses: [] };
+  while (state.pos < sql.length) {
+    if (skipNonCode(state)) continue;
+    if (sql[state.pos] === '(') return state.pos;
+    state.pos++;
+  }
+  throw new Error('Cannot safely rebuild merchants table: missing column list in DDL');
+}
+
 function splitTableClauses(source: { sql: string }) {
-  const open = source.sql.indexOf('(');
-  if (open < 0) throw new Error('Cannot safely rebuild merchants table: missing column list in DDL');
+  const open = findColumnListOpen(source.sql);
   const state: ScanState = { sql: source.sql, pos: open + 1, depth: 0, start: open + 1, clauses: [] };
   while (state.pos < state.sql.length) {
     if (stepClause(state)) return state.clauses;
@@ -80,14 +121,24 @@ function parseColumnClause(entry: { raw: string }) {
   return { name: unquoteIdent({ text: entry.raw.slice(0, end) }), definition: entry.raw.slice(end).trim() };
 }
 
-export function parseSqliteTableDdl(row: Record<string, unknown> | undefined): TableDdl {
-  const clauses = new Map<string, string>();
-  const tableConstraints: string[] = [];
-  if (typeof row?.sql !== 'string') return { clauses, tableConstraints };
-  for (const raw of splitTableClauses({ sql: row.sql })) {
-    const parsed = parseColumnClause({ raw });
-    if (!parsed) tableConstraints.push(raw);
-    else clauses.set(parsed.name.toLowerCase(), parsed.definition);
+function requireDdlSql(row: Record<string, unknown> | undefined) {
+  const sql = row?.sql;
+  if (typeof sql !== 'string' || !sql.trim()) {
+    throw new Error('Cannot safely rebuild merchants table: missing schema DDL');
   }
-  return { clauses, tableConstraints };
+  return sql;
+}
+
+function recordClause(raw: string, ddl: TableDdl) {
+  const body = stripLeadingTrivia(raw);
+  if (!body) return;
+  const parsed = parseColumnClause({ raw: body });
+  if (!parsed) ddl.tableConstraints.push(body);
+  else ddl.clauses.set(parsed.name.toLowerCase(), parsed.definition);
+}
+
+export function parseSqliteTableDdl(row: Record<string, unknown> | undefined): TableDdl {
+  const ddl: TableDdl = { clauses: new Map(), tableConstraints: [] };
+  for (const raw of splitTableClauses({ sql: requireDdlSql(row) })) recordClause(raw, ddl);
+  return ddl;
 }

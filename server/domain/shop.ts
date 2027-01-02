@@ -23,7 +23,7 @@ import {
   type VariantSelection,
 } from '../../src/shop-variants.ts';
 import { listAdminMerchants } from './merchant-admin-list.ts';
-import { hasPayoutInput, readPrivatePayout, requirePayoutTermsReady, savePayoutTerms, verifyMerchantTerms } from './merchant-payout-terms.ts';
+import { hasPayoutInput, parseExpectedTermsVersion, readPrivatePayout, requirePayoutTermsReady, savePayoutTerms, verifyMerchantTerms } from './merchant-payout-terms.ts';
 import { needStaff, staffActor } from './ops.ts';
 import { attentionRows, cancellationRecipients, cancellationView, withAttention } from './shop-attention.ts';
 import { eventsMatchConsent, hasUniqueLineIds, matchesAppliedChanges, planConsentReplay } from './shop-basket-replay.ts';
@@ -2279,7 +2279,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // MER-07: a payout is a debit with a reference, never more than the shop is owed for cash Wind already holds.
   route('POST', '/api/admin/merchants/:id/payout', ({ req, user, params, body }) => moneyDecision(deps, inTx,
     { kind: 'payout', actor: user, targetId: Number(params[0]), body,
-      confirmSession: () => deps.lockMoneySession(req, user.id), ready: () => requirePayoutTermsReady(deps), lock: () => payoutMerchant(user, Number(params[0])) },
+      confirmSession: () => deps.lockMoneySession(req, user.id),
+      ready: async () => { await requirePayoutTermsReady(deps); parseExpectedTermsVersion(body.expectedTermsVersion, fail); },
+      lock: () => payoutMerchant(user, Number(params[0])) },
     async m => {
     const amount = agorot(body.amountAgorot, 10_000_000);
     const reference = moneyDetail(text(body.reference, 80));
