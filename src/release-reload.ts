@@ -10,7 +10,7 @@ export const shouldReload = (error: unknown, now: number, reloadedAt: number, on
 
 /** Reloads for a missing file. False when it would not help: offline, or it was just tried. */
 export function reloadForRelease(error: unknown) {
-  if (typeof document === 'undefined') return false;
+  if (typeof document === 'undefined' || typeof window === 'undefined' || typeof navigator === 'undefined') return false;
   const store = () => window.sessionStorage;
   if (!shouldReload(error, Date.now(), Number(webGet(store, RELOADED) ?? 0), navigator.onLine !== false)) return false;
   try { store().setItem(RELOADED, String(Date.now())); } catch { return false; } // without the mark it could reload for ever
@@ -161,7 +161,7 @@ export function watchForRelease(): () => void {
       void navigator.serviceWorker?.getRegistration?.('/').then(registration => registration?.update()).catch(() => {});
       const response = await fetch('/', { cache: 'no-cache', credentials: 'omit', signal: abort.signal });
       const contentType = response.headers.get('content-type') || '';
-      if (response.status !== 200 || response.redirected || !/^text\/html(?:\s*;|$)/i.test(contentType)) return;
+      if (response.status !== 200 || response.redirected || response.type === 'opaque' || !/^text\/html(?:\s*;|$)/i.test(contentType)) return;
       const html = await response.text();
       const parsed = new DOMParser().parseFromString(html, 'text/html');
       const target = releaseEntryPath(parsed);

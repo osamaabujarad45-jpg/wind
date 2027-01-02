@@ -98,7 +98,10 @@ const SHELL_CACHE = 'wind-shell-v3';
 const CACHE_ENABLED = !new URL(self.location.href).searchParams.has('off');
 const immutable = /^\/(?:_expo\/static\/(?:js|css)\/[^?]+-[a-f0-9]{32}\.(?:js|css)|assets\/[^?]+\.[a-f0-9]{32}\.(?:woff2|png|jpg)|vendor\/maplibre-[\d.]+\/[\w.-]+\.(?:m?js|css))$/;
 const isPublic = response => response.status === 200 && response.type === 'basic' && !response.redirected
-  && !/private|no-store/i.test(response.headers.get('cache-control') || '');
+  && !/\b(?:private|no-store)\b/i.test(response.headers.get('cache-control') || '')
+  && !response.headers.get('set-cookie');
+const isHtmlContentType = response => /^text\/html(?:\s*;|$)/i.test(response.headers.get('content-type') || '');
+const isSafeAssetPath = path => immutable.test(path) && !path.includes('..');
 
 function save(event, cache, request, response) {
   const write = cache.put(request, response.clone()).catch(() => {});
@@ -113,11 +116,11 @@ async function documentResponse(event, request) {
   try {
     response = await fetch(request, { cache: 'no-cache' });
   } catch (error) {
-    const cached = await cache?.match(request);
+    const cached = await cache?.match(request).catch(() => null);
     if (cached) return cached;
     throw error;
   }
-  if (cache && isPublic(response) && response.headers.get('content-type')?.startsWith('text/html')) {
+  if (cache && isPublic(response) && isHtmlContentType(response)) {
     save(event, cache, request, response);
   }
   return response;
@@ -139,7 +142,7 @@ async function assetResponse(event, request) {
 async function keepScripts(page, link) {
   const named = [...page.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi), ...link.matchAll(/<([^>]+)>; rel=preload/g)].map(match => match[1]);
   const cache = await caches.open(STATIC_CACHE);
-  await Promise.all([...new Set(named)].filter(path => immutable.test(path)).map(async path => {
+  await Promise.all([...new Set(named)].filter(isSafeAssetPath).map(async path => {
     const request = new Request(new URL(path, self.location.origin), { credentials: 'omit' });
     if (await cache.match(request)) return;
     const response = await fetch(request);
@@ -154,7 +157,7 @@ self.addEventListener('install', event => {
   event.waitUntil(Promise.all(['/', '/welcome'].map(async path => {
     const request = new Request(new URL(path, self.location.origin), { credentials: 'omit', cache: 'no-cache' });
     const response = await fetch(request);
-    if (isPublic(response) && response.headers.get('content-type')?.startsWith('text/html')) {
+    if (isPublic(response) && isHtmlContentType(response)) {
       const cache = await caches.open(SHELL_CACHE);
       await cache.put(request, response.clone());
       await keepScripts(await response.text(), response.headers.get('link') || '');
@@ -174,7 +177,7 @@ self.addEventListener('fetch', event => {
   const { request } = event;
   if (!CACHE_ENABLED || request.method !== 'GET' || request.headers?.has('authorization')) return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || url.search) return;
+  if (url.origin !== self.location.origin || url.search || url.href.includes('?')) return;
   if (request.mode === 'navigate') {
     if (url.pathname === '/' || url.pathname === '/welcome') event.respondWith(documentResponse(event, request));
     return;
@@ -253,13 +256,36 @@ async function deliverPendingClick(source, userId) {
     source.postMessage({ type: 'wind:push-click', url: click.url, recipient: click.recipient, kind: click.kind });
   }
 }
+const isPublicShellKey = keyUrl => {
+  try {
+    const parsed = new URL(keyUrl);
+    return parsed.origin === self.location.origin && !parsed.search && !parsed.href.includes('?')
+      && (parsed.pathname === '/' || parsed.pathname === '/welcome');
+  } catch { return false; }
+};
+async function clearPrivateNavigationCache(signedOutFromUser) {
+  if (!hasCacheStorage()) return;
+  try {
+    if (signedOutFromUser && typeof caches.delete === 'function') {
+      await caches.delete(SHELL_CACHE);
+      return;
+    }
+    const cache = await caches.open(SHELL_CACHE);
+    if (typeof cache.keys !== 'function' || typeof cache.delete !== 'function') return;
+    const requests = await cache.keys();
+    await Promise.all(requests.filter(req => !isPublicShellKey(req.url)).map(req => cache.delete(req)));
+  } catch { /* cache cleanup is best-effort */ }
+}
 function recordSessionMessage(event) {
   const data = asObject(event.data);
   if (!data || data.type !== 'wind:session') return;
   const userId = positiveOrderId(data.userId) || null;
   const sourceId = event.source ? event.source.id : '';
+  const previousUser = sourceId ? activeRecipients.get(sourceId) : 0;
+  const signedOutFromUser = userId === null && typeof previousUser === 'number' && previousUser > 0;
   if (sourceId) activeRecipients.set(sourceId, userId ?? 0);
-  const work = runClickOp(() => deliverPendingClick(event.source, userId));
+  const cleanup = userId === null ? clearPrivateNavigationCache(signedOutFromUser) : Promise.resolve();
+  const work = Promise.all([runClickOp(() => deliverPendingClick(event.source, userId)), cleanup]);
   if (typeof event.waitUntil === 'function') event.waitUntil(work);
 }
 function focusAndDeliver(open, payload) {
