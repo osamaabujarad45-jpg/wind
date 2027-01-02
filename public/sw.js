@@ -30,9 +30,62 @@ const words = {
     merchant_order: 'New shop order: open to accept', shop_consent: 'Shop order change: open to reply', shop_update: 'Shop order updated' },
 };
 const code = id => `W-${String(id).padStart(5, '0')}`;
-const sameOrigin = value => {
-  try { const url = new URL(String(value), self.location.origin); return url.origin === self.location.origin ? url.href : '/'; } catch { return '/'; }
+const PUSH_ROUTES = [
+  /^\/$/,
+  /^\/(?:support|account|orders)$/,
+  /^\/profiles(?:\?notice=[A-Za-z0-9_-]{24})?$/,
+  /^\/(?:order|receipt)\/[1-9]\d*$/,
+  /^\/driver(?:\/(?:trips|earnings|account))?$/,
+  /^\/merchant(?:\/order\/[1-9]\d*)?$/,
+  /^\/admin(?:\/(?:orders|approvals|users|cash|subscriptions|merchants|support))?$/,
+];
+const NEUTRAL_KINDS = new Set(['job', 'account_update', 'profile_update', 'captain_profile_update', 'shop_profile_update']);
+const isAllowedOriginInput = value => {
+  if (typeof value !== 'string' || value !== value.trim()) return false;
+  if (value.startsWith('/')) return !value.startsWith('//') && !value.includes('\\');
+  return value === self.location.origin || value.startsWith(`${self.location.origin}/`);
 };
+const safePushPath = value => {
+  if (!isAllowedOriginInput(value)) return '/';
+  try {
+    const parsed = new URL(value, self.location.origin);
+    if (parsed.origin !== self.location.origin || parsed.hash) return '/';
+    const raw = `${parsed.pathname}${parsed.search}`;
+    const normalized = raw === '/admin/shop/attention' ? '/admin/orders' : raw;
+    return PUSH_ROUTES.some(pattern => pattern.test(normalized)) ? normalized : '/';
+  } catch { return '/'; }
+};
+const safePushUrl = value => new URL(safePushPath(value), self.location.origin).href;
+const positiveOrderId = value => (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0);
+const hasWordKey = (dict, kind) => kind !== 'title' && Object.prototype.hasOwnProperty.call(dict, kind);
+const resolvePushKind = data => {
+  const rawKind = data.kind === 'return_complete' ? 'returned' : data.kind;
+  return typeof rawKind === 'string' ? rawKind : '';
+};
+const resolvePushTag = (kind, known, orderId) => {
+  if (kind === 'job') return 'jobs';
+  if (orderId) return `order-${orderId}`;
+  return known ? kind : 'account_update';
+};
+function pushNotificationPayload(raw) {
+  const data = raw && typeof raw === 'object' ? raw : {};
+  const lang = data.lang === 'en' ? 'en' : 'ar';
+  const t = words[lang];
+  const kind = resolvePushKind(data);
+  const known = hasWordKey(t, kind);
+  const line = known ? t[kind] : t.account_update;
+  const orderId = known && !NEUTRAL_KINDS.has(kind) ? positiveOrderId(data.order) : 0;
+  return {
+    title: t.title,
+    options: {
+      body: orderId ? `${line} · ${code(orderId)}` : line,
+      lang, dir: lang === 'en' ? 'ltr' : 'rtl',
+      icon: '/icons/icon-192.png?v=mark6', badge: '/icons/icon-192.png?v=mark6',
+      tag: resolvePushTag(kind, known, orderId), renotify: true,
+      data: { url: safePushUrl(data.url) },
+    },
+  };
+}
 // Only the two public entry URLs get an offline document. Never persist a URL
 // with query parameters (tokens, search terms), a data response or a redirect.
 const STATIC_CACHE = 'wind-static-v3';
@@ -127,22 +180,17 @@ self.addEventListener('fetch', event => {
 self.addEventListener('push', event => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch { /* unreadable payload: show the generic line */ }
-  const t = words[data.lang === 'en' ? 'en' : 'ar'];
-  const kind = data.kind === 'return_complete' ? 'returned' : data.kind;
-  const body = `${t[kind] ?? t.message}${data.order && kind !== 'job' ? ` · ${code(data.order)}` : ''}`;
-  event.waitUntil(self.registration.showNotification(t.title, {
-    body, lang: data.lang === 'en' ? 'en' : 'ar', dir: data.lang === 'en' ? 'ltr' : 'rtl',
-    icon: '/icons/icon-192.png?v=mark6', badge: '/icons/icon-192.png?v=mark6',
-    tag: data.kind === 'job' ? 'jobs' : data.order ? `order-${data.order}` : data.kind, renotify: true,
-    data: { url: sameOrigin(data.url) },
-  }));
+  const { title, options } = pushNotificationPayload(data);
+  event.waitUntil(self.registration.showNotification(title, options));
 });
 
 self.addEventListener('notificationclick', event => {
   event.notification.close();
-  const url = sameOrigin(event.notification.data?.url ?? '/');
+  const url = safePushUrl(event.notification.data?.url);
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
     const open = list.find(c => new URL(c.url).origin === self.location.origin);
-    return open ? open.focus().then(c => c.navigate(url)).catch(() => self.clients.openWindow(url)) : self.clients.openWindow(url);
+    return open
+      ? open.focus().then(client => (client || open).navigate(url)).catch(() => self.clients.openWindow(url))
+      : self.clients.openWindow(url);
   }));
 });

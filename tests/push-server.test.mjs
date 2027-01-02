@@ -4,6 +4,7 @@ import { createDecipheriv, createECDH, createHash, createHmac, generateKeyPairSy
 import { rmSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { defaultSettings, quote } from '../src/model.ts';
 import { apiCaller } from './support/api.mjs';
 
@@ -374,9 +375,100 @@ try {
   // Logging out ends every session, so every browser of that account stops alerting.
   await call('/auth/logout', { token: customer.token, body: {} });
   assert.equal(db.prepare('SELECT COUNT(*) n FROM push_subscriptions WHERE user_id = ?').get(customer.user.id).n, 0);
+
+  await verifyWebPushWorkerPrivacyAndRouting(sw);
   console.log('push server: ok');
 } finally {
   await shutdown();
   rmSync(dir, { recursive: true, force: true });
   globalThis.fetch = realFetch;
+}
+
+function createSwHarness(swSource, openWindows = []) {
+  const origin = 'https://wind.example';
+  const listeners = {};
+  const shown = [];
+  const opened = [];
+  const self = {
+    location: new URL(`${origin}/sw.js`),
+    addEventListener(type, fn) { listeners[type] = fn; },
+    registration: { showNotification(title, options) { shown.push({ title, options }); return Promise.resolve(); } },
+    clients: {
+      matchAll: async () => openWindows,
+      openWindow(url) { opened.push(url); return Promise.resolve(); },
+    },
+  };
+  runInNewContext(swSource, { self, URL, caches: {}, Request: class {}, fetch: async () => ({}) });
+  const dispatch = async (type, event) => {
+    const waits = [];
+    listeners[type]({ ...event, waitUntil(p) { waits.push(p); } });
+    await Promise.all(waits);
+  };
+  return { origin, shown, opened, dispatch };
+}
+
+async function verifyWebPushWorkerPrivacyAndRouting(swSource) {
+  const { origin, shown, opened, dispatch } = createSwHarness(swSource);
+  const sendPush = payload => dispatch('push', { data: { json: () => payload } });
+  const clickPush = url => dispatch('notificationclick', { notification: { close() {}, data: { url } } });
+
+  // NTF-03 & CON-09: lockscreen text stays free of PII/codes/prototype leaks while naming valid order codes.
+  await sendPush({ kind: 'assigned', order: 42, url: '/order/42', lang: 'en' });
+  await sendPush({ kind: 'merchant_order', order: 55, url: '/merchant/order/55', lang: 'ar' });
+  await sendPush({ kind: 'job', order: 77, url: '/driver', lang: 'en' });
+  await sendPush({ kind: 'profile_update', order: 88, url: '/profiles?notice=ABCDEFGHIJKLMNOPQRSTUVWX', lang: 'en' });
+  await sendPush({ kind: 'return_complete', order: 91, url: '/order/91', lang: 'en' });
+  await sendPush({ kind: 'toString', order: 'Omar 0599150002', url: 'https://evil.example/x', lang: 'en' });
+  await sendPush({ kind: 'title', order: 99, url: undefined, lang: 'en' });
+  await sendPush({ kind: 'assigned', order: '0599150002 Ramallah', url: '/order/42', lang: 'en' });
+
+  assert.equal(shown[0].options.body, 'Captain accepted your order · W-00042');
+  assert.equal(shown[1].options.body, 'طلب جديد لمحلك: افتحه واقبله · W-00055');
+  assert.equal(shown[2].options.body, 'New job available', 'job alerts never show an order code');
+  assert.equal(shown[3].options.body, 'Update. Open Wind to choose profile.', 'cross-profile notices never append order codes');
+  assert.equal(shown[4].options.body, 'Return complete · W-00091');
+  assert.equal(shown[5].options.body, 'Wind update.', 'prototype keys fall back to neutral copy with no injected order text');
+  assert.equal(shown[5].options.data.url, `${origin}/`, 'external URLs in push payload fall back to app root');
+  assert.equal(shown[6].options.body, 'Wind update.', 'words.title is not treated as a push kind');
+  assert.equal(shown[6].options.data.url, `${origin}/`, 'undefined URLs never produce /undefined');
+  assert.equal(shown[7].options.body, 'Captain accepted your order', 'non-integer order values are never rendered on the lock screen');
+  for (const item of shown) {
+    assert.doesNotMatch(`${item.title} ${item.options.body}`, /Omar|Rana|0599|Ramallah|native code/i);
+  }
+
+  // Click routing: registered routes open, /admin/shop/attention normalizes, invalid/external/API routes fall back to /.
+  const noticeUrl = '/profiles?notice=ABCDEFGHIJKLMNOPQRSTUVWX';
+  const expectedClicks = [
+    ['/order/42', `${origin}/order/42`],
+    [`${origin}/receipt/42`, `${origin}/receipt/42`],
+    ['/merchant/order/55', `${origin}/merchant/order/55`],
+    ['/driver/earnings', `${origin}/driver/earnings`],
+    [noticeUrl, `${origin}${noticeUrl}`],
+    ['/admin/shop/attention', `${origin}/admin/orders`],
+    ['https://evil.example/order/42', `${origin}/`],
+    ['//evil.example/order/42', `${origin}/`],
+    ['/\\evil.example', `${origin}/`],
+    ['javascript:alert(1)', `${origin}/`],
+    ['/api/auth/logout', `${origin}/`],
+    ['/unknown', `${origin}/`],
+    ['/order/abc', `${origin}/`],
+    ['/order/42?x=1', `${origin}/`],
+    ['/order/42#frag', `${origin}/`],
+    ['/profiles?notice=short', `${origin}/`],
+    [undefined, `${origin}/`],
+    [null, `${origin}/`],
+  ];
+  for (const [inputUrl, want] of expectedClicks) {
+    opened.length = 0;
+    await clickPush(inputUrl);
+    assert.deepEqual(opened, [want], `notificationclick ${String(inputUrl)} -> ${want}`);
+  }
+
+  // Existing same-origin window is focused and navigated even when focus() resolves undefined.
+  const navigated = [];
+  const win = { url: `${origin}/`, focus: async () => undefined, navigate: async url => { navigated.push(url); } };
+  const warm = createSwHarness(swSource, [win]);
+  await warm.dispatch('notificationclick', { notification: { close() {}, data: { url: '/admin/shop/attention' } } });
+  assert.deepEqual(navigated, [`${origin}/admin/orders`]);
+  assert.deepEqual(warm.opened, []);
 }
