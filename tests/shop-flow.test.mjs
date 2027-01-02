@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pendingShopRequests, registerShop } from '../server/domain/shop.ts';
 import { copy, statusText } from '../src/copy.ts';
+import { merchantCommission } from '../src/merchant-order-state.ts';
 import { city, commissionOn, defaultSettings, goodsCapFor } from '../src/model.ts';
 import { apiCaller, assertDamageCaught, assertShiftMatchesApp } from './support/api.mjs';
 import { privateControlProxy } from './support/control-proxy.mjs';
@@ -356,6 +357,8 @@ try {
   const [job] = await call('/jobs', { token: captain.token });
   assert.equal(job.id, order.id);
   assert.equal(job.shop.pickupCode, null);
+  assert.equal(job.shop.captainName, undefined);
+  assert.equal((await call(`/orders/${order.id}`, { token: owner.token })).shop.captainName, undefined, 'no captain is assigned yet');
   assert.equal(job.handoverCode, null);
   assert.equal(job.pickupContact, null, 'the job board hides the shop phone');
 
@@ -364,6 +367,12 @@ try {
   assert.equal(order.status, 'assigned');
   assert.equal(order.commission, commissionOn(10, defaultSettings.commission), 'commission is on the delivery fee only');
   assert.equal(order.shop.pickupCode, null);
+  const merchantOrderView = () => call(`/orders/${order.id}`, { token: owner.token });
+  const merchantAssigned = await merchantOrderView();
+  assert.ok(merchantAssigned.shop.captainName);
+  assert.equal(merchantAssigned.shop.captainName, order.driverName);
+  assert.equal(merchantAssigned.driverPhone, undefined);
+  assert.equal(order.shop.captainName, undefined, 'the display field belongs to the shop view only');
   const advance = (expectedStatus, extra = {}, expect = 200) => call(`/orders/${order.id}/advance`, { token: captain.token, body: {
     expectedStatus, expectedProofVersion: order.proofVersion ?? null, requestId: randomUUID(), ...extra }, expect });
   const handoverBody = (code) => ({ expectedStatus: 'at_pickup', expectedProofVersion: order.proofVersion ?? null,
@@ -371,6 +380,14 @@ try {
   const captainView = () => call(`/orders/${order.id}`, { token: captain.token });
   order = await advance('assigned');
   assert.equal(order.status, 'at_pickup');
+  const blockPair = [customer.user.id, captain.user.id];
+  await persistence.atomic({ purpose: 'test' }, () => persistence.run(
+    'INSERT INTO user_pair_blocks (blocker_id, blocked_id, order_id, created_at) VALUES (?, ?, ?, ?)', ...blockPair, order.id, Date.now()));
+  try {
+    assert.equal((await merchantOrderView()).shop.captainName, undefined);
+  } finally {
+    await persistence.atomic({ purpose: 'test' }, () => persistence.run('DELETE FROM user_pair_blocks WHERE blocker_id = ? AND blocked_id = ?', ...blockPair));
+  }
   assert.deepEqual([order.pickupContact, order.contact], ['0599510002', '0599510003'], 'pickup exposes the shop phone separately');
   await persistence.atomic({ purpose: 'test' }, () => persistence.run('UPDATE orders SET pickup_contact = NULL WHERE id = ?', order.id));
   try {
@@ -530,6 +547,13 @@ try {
   // ---- payout waits for the captain's handover (MER-07) ----
   let statement = await call('/merchant/statement', { token: owner.token });
   assert.equal(statement.balanceAgorot, goods - 300);
+  // The order names the rate it was placed at, so "Your share" on the shop's order is the amount its balance grew by.
+  const sold = (await call(`/orders/${order.id}`, { token: owner.token })).shop;
+  assert.equal(sold.commissionBps, 1000);
+  assert.equal(sold.captainName, undefined, 'a completed order omits the assigned captain name field');
+  assert.deepEqual([sold.shareAgorot, sold.goodsAgorot - merchantCommission(sold.goodsAgorot, sold.commissionBps)], [statement.balanceAgorot, statement.balanceAgorot]);
+  assert.equal((await call(`/orders/${order.id}`, { token: customer.token })).shop.commissionBps, undefined, 'the commission is between Wind and the shop');
+  assert.ok(statement.entries.every(e => e.createdAt > 0), 'every row of the statement has its day');
   assert.equal(statement.payableAgorot, 0, 'nothing is payable while the captain still holds the cash');
   const blockedPayout = { token: admin.token, body: { amountAgorot: 100, reference: 'BANK-1', requestId: randomUUID() } };
   await err(`/admin/merchants/${merchantId}/payout`, blockedPayout, 409, 'insufficient_balance');
@@ -697,6 +721,7 @@ try {
   assert.equal(await payable(), cleared, 'a refunded delivery cannot hold unrelated settled goods');
   assert.deepEqual([await net(full.id, 'merchant', ['goods', 'refund']), await net(full.id, 'merchant', ['commission']), await net(full.id, 'wind', ['commission'])], [0, 0, 0],
     'goods refunded in pieces leave no commission');
+  assert.equal((await call(`/orders/${full.id}`, { token: owner.token })).shop.shareAgorot, 0, 'the shop reads that nothing of a refunded order is left to it');
   const over = await soldFor((value, service) => value + service + 700, 'INCORRECT_CASH', 'wind');
   await err(...refundOf(over.id, over.value + 1), 400, 'invalid_amount'); // the excess is its own debt, not goods
   await call(...refundOf(over.id, over.value));

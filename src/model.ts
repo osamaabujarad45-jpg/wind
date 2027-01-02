@@ -901,6 +901,7 @@ export type Merchant = {
   minOrderAgorot: number; deliveryFeeAgorot: number; serviceFeeAgorot: number; prepMinutes: number;
   hours: { weekday: number; openMinute: number; closeMinute: number }[];
   dayOff?: true; // closed all of today, whatever the hours say
+  nextOpening?: { date: string; minute: number }; // shop owner only, in Hebron wall time
   busyExtraMinutes?: number; busyUntil?: number | null; daysOff?: string[]; // operator and owner only: a running rush, and whole days closed
   commissionBps?: number; licenceNo?: string; licenceExpiresAt?: number; updatedAt?: number; // operator and owner only
   ownerPhone?: string; // operator only
@@ -926,6 +927,9 @@ export type ShopView = {
   /** What the captain collects at the door now: goods so far plus both fees. */
   cashAgorot: number;
   minimumAgorot?: number; // the owning shop only: goods below this end the order
+  commissionBps?: number; // the owning shop only: Wind's share of the goods, as agreed when the order was placed
+  shareAgorot?: number; // the owning shop only, once delivered: what its book holds for this order, refunds included
+  captainName?: string; // owning shop, during an unblocked assignment at the counter
   lines: ShopLine[]; change: ShopChange | null; cancelReason: ShopCancelReason | null; handoverException: HandoverException | null;
   handoverOverdue?: boolean; // DLV-13, admin view: the exception is past the owner-set minutes
   handoverExceptionAt?: number | null; // admin view: the open exception episode a support decision binds to

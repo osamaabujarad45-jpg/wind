@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hebronClock, nextDates, normalizeHolidayDates, openNow, prepNow } from '../src/merchant-schedule.ts';
+import { nextScheduledOpening, windPause } from '../src/merchant-availability.ts';
 import { apiCaller } from './support/api.mjs';
 
 assert.deepEqual(normalizeHolidayDates(['2026-06-07', '2026-06-06', '2026-06-06']), ['2026-06-06', '2026-06-07']);
@@ -17,6 +18,13 @@ assert.deepEqual([mon10, mon15, tue0130].map(at => openNow(shifts, [], at)), [tr
 assert.equal(openNow(shifts, ['2026-12-21'], mon10), false, 'a day off closes the whole date');
 assert.equal(openNow(shifts, ['2026-12-21'], tue0130), true, 'the date in Hebron decides, not the shift it began in');
 assert.equal(openNow([], ['2026-12-21'], mon10), false, 'also for a shop with no hours recorded');
+// Support can pause a shop whose licence is good for another year: it must not read that its licence expired.
+assert.deepEqual([windPause({ status: 'paused', licenceExpiresAt: mon10 + 1 }, mon10), windPause({ status: 'paused', licenceExpiresAt: mon10 }, mon10), windPause({ status: 'active', licenceExpiresAt: mon10 + 1 }, mon10)],
+  ['support', 'licence', null]);
+const weekly = [{ weekday: 1, openMinute: 22 * 60, closeMinute: 2 * 60 }, { weekday: 3, openMinute: 10 * 60, closeMinute: 14 * 60 }];
+assert.deepEqual(nextScheduledOpening(weekly, [], mon15), { date: '2026-12-21', minute: 22 * 60 });
+assert.deepEqual(nextScheduledOpening(weekly, ['2026-12-21'], mon15), { date: '2026-12-22', minute: 0 }, 'the next local date resumes the overnight shift');
+assert.deepEqual(nextScheduledOpening(weekly, ['2026-12-21', '2026-12-22'], mon15), { date: '2026-12-23', minute: 10 * 60 });
 assert.deepEqual([prepNow(20, 15, mon10 + 1, mon10), prepNow(20, 15, mon10, mon10), prepNow(175, 45, mon10 + 1, mon10)], [35, 20, 180]);
 assert.deepEqual(nextDates(Date.UTC(2026, 11, 30, 23), 3), ['2026-12-31', '2027-01-01', '2027-01-02'], '01:00 on the 31st in Hebron');
 assert.equal(new Set(nextDates(Date.UTC(2026, 9, 20), 14)).size, 14, 'no date repeats over the autumn clock change');

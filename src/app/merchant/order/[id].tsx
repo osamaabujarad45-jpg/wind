@@ -8,6 +8,8 @@ import { api, useApi } from '../../../api';
 import { serverNow } from '../../../api-clock';
 import { prepNow } from '../../../merchant-schedule';
 import { assessWeight } from '../../../merchant-input';
+import { merchantCommission, merchantOrderOver, merchantStep } from '../../../merchant-order-state';
+import { MerchantPrepStatus } from '../../../merchant-prep-status';
 import { useOnce } from '../../../use-once';
 import { isolate, lineAgorot, ltr, merchantRejects, type Merchant, type MerchantItem, type Order, type ShopLine } from '../../../model';
 import { useFormat } from '../../../parts';
@@ -17,7 +19,7 @@ import { Badge, BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText,
 import { useTheme } from '../../../theme-context';
 import { space } from '../../../theme';
 import { Plate, PlateRow } from '../../../order-plates';
-import { SignPanel, SkeletonCard, SkeletonList } from '../../../wind-kit';
+import { MoneyLine, PersonRow, SignPanel, SkeletonCard, SkeletonList } from '../../../wind-kit';
 import { MAX_BATCH_CHANGES, priceItemWithVariants, unitRange, type VariantSelection } from '../../../shop-variants';
 import { ShopItemSheet } from '../../../shop-item-sheet';
 import { CaptainDisclosure } from '../../../captain-disclosure';
@@ -58,7 +60,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
   // A weight, substitute or remove failure belongs to the line editor that sent it (w12, s12, r12), not to the Ready area.
   const lineFailure = (action: string) => failure?.action === action ? failure.message : undefined;
   const actionError = requestFailure || /^[wsr]\d+$/.test(failure?.action ?? '') ? undefined : failure?.message;
-  const [editing, setEditing] = useState<number | null>(null);
+  const [editingLine, setEditing] = useState<number | null>(null);
   const [grams, setGrams] = useState('');
   const [substitute, setSubstitute] = useState<string>('');
   const [substituteVariants, setSubstituteVariants] = useState<VariantSelection[]>([]);
@@ -143,23 +145,23 @@ function MerchantOrderDetail({ id }: { id: string }) {
     ? [{ lineId: line.id, substituteItemId: ready.itemId, qtyMilli: ready.qtyMilli, expectedAgorot: ready.toAgorot, ...(ready.variants.length ? { variants: ready.variants } : {}) }] : []);
   const packingOk = cleanPacking.some(p => p.sealed) || live.every(l => cleanPacking.some(p => p.lineIds.includes(l.id)));
   const readyReason = s.change ? c.err_change_pending : missingWeight.length ? fill(c.merchantWeighFirst, { items: missingWeight.map(name).join(language === 'ar' ? '، ' : ', ') }) : !packingOk ? c.err_packing_required : '';
-  const prepDue = s.prepDueAt ?? null;
-  const prepLate = prepDue != null && prepClock.left === 0 ? Math.max(0, serverNow() - prepDue) : 0;
-  const step = order.status === 'cancelled' ? (s.cancelReason ? c[`shopCancel_${s.cancelReason}`] : c.cancelled)
-    : order.status === 'returning' ? c.merchantReturning : order.status === 'returned' ? c.returned
-    : s.change ? c.merchantWaitingCustomer : s.state ? c[`merchantState_${s.state}`] : c.merchantStateNew;
+  const over = merchantOrderOver(order), preparing = s.state === 'preparing' && !over;
+  const editing = preparing ? editingLine : null;
+  const step = s.change && !over ? c.merchantWaitingCustomer : merchantStep(c, order);
   const requested = acceptDeadline !== null;
   const acceptable = shopAcceptable(order, clock.now);
   const requestOpen = requested && clock.left > 0;
-  const footer = ((requestOpen && !s.state && acceptable) || s.state === 'accepted' || s.state === 'preparing' || !!actionError) ? <>
+  const canStart = !over && s.state === 'accepted';
+  const canAccept = requestOpen && acceptable;
+  const footer = (canAccept || canStart || preparing) ? <>
     <ErrorText>{actionError}</ErrorText>
-    {requestOpen && acceptable && <Button title={c.merchantAccept} icon="checkmark" loading={busy === 'accept'} disabled={!!busy}
+    {canAccept && <Button title={c.merchantAccept} icon="checkmark" loading={busy === 'accept'} disabled={!!busy}
       onPress={() => act('accept', `/merchant/orders/${order.id}/accept`, shop || prepChoice !== null ? { prepMinutes: prep } : {})} />}
-    {s.state === 'accepted' && <>
+    {canStart && <>
       <Txt variant="label">{ltr(code)}</Txt>
       <Button title={c.merchantStartPreparing} icon="construct-outline" loading={busy === 'prep'} disabled={!!busy} onPress={() => act('prep', `/merchant/orders/${order.id}/preparing`)} />
     </>}
-    {s.state === 'preparing' && <Button title={c.merchantReady} icon="bag-check-outline" loading={busy === 'ready'} disabled={!!readyReason || !!busy} reason={readyReason || undefined}
+    {preparing && <Button title={c.merchantReady} icon="bag-check-outline" loading={busy === 'ready'} disabled={!!readyReason || !!busy} reason={readyReason || undefined}
       onPress={() => act('ready', `/merchant/orders/${order.id}/ready`, { packages: cleanPacking })} />}
   </> : undefined;
   /** The change the shop is about to save takes the goods below its minimum, which ends the order (DLV-06): said before, not after. */
@@ -170,7 +172,8 @@ function MerchantOrderDetail({ id }: { id: string }) {
   const weightDisplay = (g: number) => g >= 100
     ? `${qtyLabel(g, true, c)} (${g} ${c.merchantGramsUnit})`
     : `${g} ${c.merchantGramsUnit}`;
-  const code4 = s.pickupCode && (s.state === 'ready' || order.status === 'at_pickup') ? { label: c.merchantShowCode, digits: s.pickupCode }
+  // While the captain's report stands open the server refuses the code, so the counter isn't asked to read it out.
+  const code4 = !over && s.pickupCode && !s.handoverException && s.state === 'ready' && order.status !== 'returning' ? { label: c.merchantShowCode, digits: s.pickupCode }
     : s.returnCode && !order.driverTrackingEnded ? { label: c.merchantReturnCode, digits: s.returnCode } : null;
   // The code is what the counter needs now, so it is the sign: read across the counter, digit by digit.
   const codeSign = code4 && <SignPanel style={{ marginBottom: space[4], gap: 0 }}>
@@ -182,8 +185,8 @@ function MerchantOrderDetail({ id }: { id: string }) {
   const itemsLead = requestOpen && live.length <= 6;
   const items = <View style={{ marginBottom: itemsLead ? 0 : space[5] }}>
     {requestOpen && !!(s.shopNote || order.detail) && <Card><Txt variant="label">{c.merchantNote}</Txt><Txt>{isolate(s.shopNote ?? order.detail)}</Txt></Card>}
-    {!itemsLead && <Section title={c.shopItems} />}
-    {s.state === 'preparing' && !s.change && draftItems.length > 0 && <Card tone="warn" style={{ marginBottom: 8, gap: 8 }}>
+    {!itemsLead && live.length > 0 && <Section title={c.shopItems} />}
+    {preparing && !s.change && draftItems.length > 0 && <Card tone="warn" style={{ marginBottom: 8, gap: 8 }}>
       <Txt variant="label">{c.merchantQuestion}</Txt>
       {draftItems.map(({ line, ready }) => <Row key={line.id} style={{ flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 }}>
         <View style={{ flex: 1, minWidth: 180 }}>
@@ -208,7 +211,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
         <Txt variant="title" style={{ flex: 1 }}>{`${rtl ? '\u200f' : '\u200e'}${isolate(name(l))} ${qtyLabel(l.qtyMilli, l.byWeight, c)}`}</Txt>
         <Txt variant="label" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money((l.finalAgorot ?? l.estimateAgorot) / 100)}</Txt>
       </Row>
-      {s.state === 'preparing' && !s.change && editing !== l.id && <View style={{ alignItems: rtl ? 'flex-end' : 'flex-start', marginTop: space[1] }}>
+      {preparing && !s.change && editing !== l.id && <View style={{ alignItems: rtl ? 'flex-end' : 'flex-start', marginTop: space[1] }}>
         <Button title={l.byWeight ? c.merchantEditLine : c.merchantLineMissing} size="sm" variant="soft" icon="create-outline" label={fill(l.byWeight ? c.merchantEditLineOf : c.merchantLineMissingOf, { item: name(l) })} disabled={!!busy} onPress={() => { setEditing(l.id); setGrams(''); setSubstitute(''); setSubstituteVariants([]); setSubstituteQty(1000); setFailure(null); }} />
       </View>}
       {editing === l.id && <View style={{ marginTop: 8, gap: 8 }}>
@@ -271,22 +274,16 @@ function MerchantOrderDetail({ id }: { id: string }) {
       </View>}
     </PlateRow>; })}</Plate>
   </View>;
-  const prepHero = s.state === 'preparing' && <View style={{ marginBottom: space[5] }}>
-    <Card style={prepLate ? { borderWidth: 2, borderColor: palette.error } : undefined}>
-      <Txt variant="label">{c.merchantPrepLeft}</Txt>
-      <Txt variant={prepLate ? 'h1' : 'title'} style={prepLate ? { color: palette.error, fontVariant: ['tabular-nums'] } : { fontVariant: ['tabular-nums'] }}>
-        {s.prepPaused ? c.merchantPrepHeld : prepLate ? fill(c.merchantPrepLate, { t: ltr(`${Math.floor(prepLate / 60_000)}:${String(Math.floor(prepLate / 1000) % 60).padStart(2, '0')}`) }) : prepDue == null ? c.merchantPrepLeft : fill(c.merchantBusyMinutes, { n: Math.max(1, Math.ceil(prepClock.left / 60)) })}
-      </Txt>
-    </Card>
-    <Card><Txt variant="label">{order.driverName ? (s.captainEtaMinutes == null ? order.driverName : fill(c.merchantCaptainEta, { name: isolate(order.driverName), n: s.captainEtaMinutes })) : c.merchantNoCaptain}</Txt></Card>
-    {(s.landmark || s.customerPhone) && <Card><Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>{!!s.landmark && <Txt variant="label">{isolate(s.landmark)}</Txt>}<Button title={c.merchantCallCustomer} variant="outline" size="sm" disabled={!s.customerPhone} onPress={() => { if (s.customerPhone) openLink(`tel:${s.customerPhone}`); }} /></Row></Card>}
-  </View>;
   return <Screen onRefresh={reload} footer={footer && <BoundedFooter>{footer}</BoundedFooter>}>
     <Header title={ltr(code)} back />
-    {!requestOpen && <Row style={{ marginBottom: space[4] }}>{s.state === 'preparing' ? <Txt variant="label" style={{ color: palette.secondary }}>{step}</Txt> : <Badge label={step} status={order.status} />}</Row>}
+    {!requestOpen && <Row style={{ marginBottom: space[4] }}>{preparing ? <Txt variant="label" style={{ color: palette.secondary }}>{step}</Txt> : <Badge label={step} status={order.status} />}</Row>}
     {codeSign}
+    {s.captainName && (order.status === 'assigned' || order.status === 'at_pickup') && <Plate><PlateRow pad>
+      <PersonRow title={c[order.status]} name={s.captainName} initial={s.captainName}
+        detail={order.status === 'assigned' && s.captainEtaMinutes != null ? fill(c.merchantBusyMinutes, { n: s.captainEtaMinutes }) : undefined} />
+    </PlateRow></Plate>}
     {!!error && <ErrorText>{err(error)}</ErrorText>}
-    {!footer && !requested && s.state !== 'preparing' && <ErrorText>{actionError}</ErrorText>}
+    {!footer && !requested && !preparing && <ErrorText>{actionError}</ErrorText>}
     {s.office && <Card>
       <Section title={c.officeTitle} />
       <Txt>{s.office.closed
@@ -334,12 +331,12 @@ function MerchantOrderDetail({ id }: { id: string }) {
         {requestFailure?.action === 'reject' && <ErrorText>{requestFailure.message}</ErrorText>}
       </View>}
     </View>}
-    {prepHero}
-    {s.handoverException && s.state === 'preparing' && <Card tone="warn"><Txt>{fill(c.merchantFixHandover, { problem: c[`handover_${s.handoverException}`] })}</Txt></Card>}
+    {preparing && <MerchantPrepStatus shop={s} clockLeft={prepClock.left} openLink={openLink} />}
+    {s.handoverException && preparing && <Card tone="warn"><Txt>{fill(c.merchantFixHandover, { problem: c[`handover_${s.handoverException}`] })}</Txt></Card>}
     {!itemsLead && items}
-    {substituteSheet && <ShopItemSheet item={substituteSheet} canAdd={!busy} action={c.merchantChoose} initialQtyMilli={substituteQty}
+    {preparing && substituteSheet && <ShopItemSheet item={substituteSheet} canAdd={!busy} action={c.merchantChoose} initialQtyMilli={substituteQty}
       onAdd={(variants, qty) => { setSubstituteVariants(variants); setSubstituteQty(qty); setSubstituteSheet(null); }} onClose={() => setSubstituteSheet(null)} />}
-    {s.state === 'preparing' && <View style={{ marginBottom: space[5] }}>
+    {preparing && <View style={{ marginBottom: space[5] }}>
       <Section title={c.merchantPacking} />
       <Txt variant="caption" style={{ color: live.length > 0 && live.every(l => packChecks?.[l.id]) ? palette.olive : palette.secondary }}>{fill(c.merchantPacked, { n: live.filter(l => packChecks?.[l.id]).length, total: live.length })}</Txt>
       {live.map(l => <Check key={`pack-${l.id}`} label={isolate(name(l))} checked={!!packChecks?.[l.id]} disabled={!!busy}
@@ -357,10 +354,27 @@ function MerchantOrderDetail({ id }: { id: string }) {
         {/* Packing controls precede the sticky action title={c.merchantReady}. */}
       </Row>
     </View>}
-    {['accepted', 'preparing', 'ready'].includes(String(s.state)) && <CancelRequest order={order} busy={!!busy} onDone={setData} />}
-    {!(requested || requestFailure) && <Plate><PlateRow style={plateBody}><CaptainDisclosure icon="basket-outline" label={c.shopGoods} value={money(s.goodsAgorot / 100)} expanded={goodsOpen} onPress={toggleGoods}/><View style={goodsOpen ? undefined : { display: 'none' }}><ShopLines order={order} totalsOnly /></View></PlateRow></Plate>}
+    {!over && ['accepted', 'preparing', 'ready'].includes(String(s.state)) && <CancelRequest order={order} busy={!!busy} onDone={setData} />}
+    {!(requested || requestFailure) && <Plate><PlateRow style={plateBody}><CaptainDisclosure icon="basket-outline" label={c.shopGoods} value={money(s.goodsAgorot / 100)} expanded={goodsOpen} onPress={toggleGoods}/><View style={goodsOpen ? undefined : { display: 'none' }}><ShopLines order={order} totalsOnly /><MerchantShare order={order} /></View></PlateRow></Plate>}
     {['completed', 'returned'].includes(order.status) && s.customerRatingByMerchant == null && <RateCustomer order={order} onDone={setData} />}
   </Screen>;
+}
+
+function MerchantShare({ order }: { order: Order }) {
+  const { c, money } = useCopy();
+  const shop = order.shop;
+  if (!shop || ['cancelled', 'returning', 'returned'].includes(order.status)) return null;
+  const { commissionBps, shareAgorot, goodsAgorot } = shop;
+  if (commissionBps === undefined && shareAgorot === undefined) return null;
+  const commission = merchantCommission(goodsAgorot, commissionBps ?? 0);
+  const estimate = goodsAgorot - commission;
+  const share = shareAgorot ?? estimate;
+  const adjustment = share - estimate;
+  return <View style={{ gap: space[1] }}>
+    {!!commission && <MoneyLine label={c.ledger_commission + ' ' + ltr((commissionBps ?? 0) / 100 + '%')} value={ltr('−' + money(commission / 100))} />}
+    {commissionBps !== undefined && adjustment !== 0 && <MoneyLine label={c.ledger_refund} value={money(adjustment / 100)} />}
+    <MoneyLine label={c.earnLabel} value={money(share / 100)} strong />
+  </View>;
 }
 
 function RateCustomer({ order, onDone }: { order: Order; onDone: (o: Order) => void }) {

@@ -59,7 +59,7 @@ function harness(feed, order = feed[0], send = async () => { throw new Error('Re
       : path === '/merchant/catalogue' ? { items: items ?? [] }
       : path === '/merchant/orders' ? { orders: feed } : path.startsWith('/orders/') ? order : undefined }) },
   };
-  const files = { 'merchant-input': 'src/merchant-input.ts', 'shop-variants': 'src/shop-variants.ts', 'shop-edit': 'src/shop-edit.ts', 'shop-ui': 'src/shop-ui.tsx', 'use-once': 'src/use-once.ts', 'merchant-orders': 'src/merchant-orders.ts', 'merchant-schedule': 'src/merchant-schedule.ts' };
+  const files = { 'merchant-input': 'src/merchant-input.ts', 'shop-variants': 'src/shop-variants.ts', 'shop-edit': 'src/shop-edit.ts', 'shop-ui': 'src/shop-ui.tsx', 'use-once': 'src/use-once.ts', 'merchant-orders': 'src/merchant-orders.ts', 'merchant-order-state': 'src/merchant-order-state.ts', 'merchant-prep-status': 'src/merchant-prep-status.tsx', 'merchant-schedule': 'src/merchant-schedule.ts' };
   const add = (run, delay, repeat) => { timers.set(++id, { run, at: now + delay, repeat }); return id; };
   function load(path) {
     if (modules.has(path)) return modules.get(path);
