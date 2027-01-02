@@ -613,7 +613,7 @@ function LineWeightEditor({ line: l, model }: { line: ShopLine; model: ItemsSect
   </>;
 }
 
-function substituteOptions(params: { allItems: MerchantItem[]; currentItemId: number; language: string; money: MoneyFn }) {
+function substituteOptions(params: { allItems: MerchantItem[]; currentItemId: number | null; language: string; money: MoneyFn }) {
   const { allItems, currentItemId, language, money } = params;
   return allItems
     .filter(i => i.available && i.id !== currentItemId && unitRange(i.priceAgorot, i.variantGroups ?? []) !== null)
