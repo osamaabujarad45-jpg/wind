@@ -3089,7 +3089,7 @@ export const sqliteOutbox = new SqlitePushOutbox({
   deliverNative: (row, ttl) => deliverOutboxNative(row, ttl),
 });
 /** A new job reaches free, approved drivers whose vehicle can take it (at most 100 per order). */
-async function profileAssignmentRefusal(order: Pick<RefusalOrder, 'id' | 'service'>, driverId: number) {
+async function profileAssignmentRefusal(order: Pick<RefusalOrder, 'id' | 'service'>, driverId: number, sessionHash?: string) {
   if (await orderPairBlocked(persistence, order.id, driverId)) return 'pair_blocked';
   if (order.service === 'shop') {
     if (accountModes ? await shop.driverExcluded(order.id, driverId) : await shop.jobPaused(order.id))
@@ -3097,13 +3097,29 @@ async function profileAssignmentRefusal(order: Pick<RefusalOrder, 'id' | 'servic
   }
   if (!accountModes) return null;
   if (await one('SELECT 1 FROM orders WHERE id = ? AND customer_id = ?', order.id, driverId)) return 'own_order';
-  return await captainOnline(persistence, driverId) ? null : 'captain_offline';
+  return await captainOnline(persistence, driverId, Date.now(), sessionHash) ? null : 'captain_offline';
 }
 
-async function filterEligiblePushDrivers(drivers: Row[], orderId: number, service: Service) {
+async function filterCashEligibleDrivers(drivers: Row[], orderId: number, orderPrice: number): Promise<Row[]> {
+  if (!drivers.length) return drivers;
+  const shopReady = await shopTables(persistence);
+  const current = await settings();
+  const standardRate = current.commission, proRate = current.proCommission;
+  const { drivers: cash, holds } = await offerCashData(drivers.map(d => Number(d.id)), [orderId], shopReady, Date.now());
+  const hold = holds.get(orderId) ?? 0;
+  return drivers.filter(driver => {
+    const snapshot = cash.get(Number(driver.id));
+    if (!snapshot) return false;
+    const rate = snapshot.pro ? proRate : standardRate;
+    return !driverCashCapExceeded(current.driverCashCap, snapshot.exposure, orderPrice, rate, hold);
+  });
+}
+
+async function filterEligiblePushDrivers(drivers: Row[], orderId: number, service: Service, orderPrice?: number) {
   if (!drivers.length) return drivers;
   const lapsed = await eligibility.expiredDriverIds(drivers.map(driver => Number(driver.id)));
-  const active = drivers.filter(driver => !lapsed.has(Number(driver.id)));
+  let active = drivers.filter(driver => !lapsed.has(Number(driver.id)));
+  if (orderPrice !== undefined && active.length) active = await filterCashEligibleDrivers(active, orderId, orderPrice);
   if (!accountModes) return active;
   const refusals = await Promise.all(active.map(driver => profileAssignmentRefusal({ id: orderId, service }, driver.id)));
   return active.filter((_, index) => !refusals[index]);
@@ -3114,7 +3130,7 @@ async function newJobPush(service: Service, orderId: number, customerId: number,
   const emptyOk = Boolean(opts.emptyOk);
   if (service === 'shop' && await shop.jobPaused(orderId)) return false;
   // Booking is never refused for this, but one account cannot keep 100 drivers' phones ringing: 5 job alerts per 10 minutes.
-  const job = await one('SELECT shared, option, pickup_city, dropoff_city FROM orders WHERE id = ?', orderId);
+  const job = await one('SELECT shared, option, price, pickup_city, dropoff_city FROM orders WHERE id = ?', orderId);
   if (job && await orderTownPaused(persistence, job)) return emptyOk;
   const next = { shared: !!Number(job?.shared ?? 0), option: job?.option == null ? null : String(job.option) };
   const fits = vehicles.filter(v => vehicleServices[v].includes(service) && canTake([], service, next, v));
@@ -3140,7 +3156,7 @@ async function newJobPush(service: Service, orderId: number, customerId: number,
       loads.set(Number(o.driver_id), [...(loads.get(Number(o.driver_id)) ?? []), { service: o.service as Service, shared: !!Number(o.shared ?? 0), option: o.option == null ? null : String(o.option) }]);
     drivers = candidates.filter(d => canTake(loads.get(Number(d.id)) ?? [], service, next, (d.vehicle ?? null) as Vehicle | null)).slice(0, 100);
   }
-  drivers = await filterEligiblePushDrivers(drivers, orderId, service);
+  drivers = await filterEligiblePushDrivers(drivers, orderId, service, job?.price != null ? Number(job.price) : undefined);
   if (!drivers.length) return emptyOk;
   try { (await limit(identityKey('job-push', customerId), 5, 10 * 60_000)); } catch { return false; }
   const queued = await queuePush(drivers.map(d => d.id as number), 'job', orderId);
@@ -4630,15 +4646,17 @@ const resolveShopAcceptFee = (target: Order, rawFee: unknown): { effectivePrice:
   if (!Number.isInteger(fee) || fee < SHOP_DELIVERY_MIN_FARE || fee * 100 >= currentAgorot) fail(400, 'invalid_input');
   return { effectivePrice: fee, loweredAgorot: fee * 100 };
 };
-route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
+route('POST', '/api/jobs/:id/accept', async ({ user, params, body, req }) => {
   need(user, 'driver');
   needActive(user);
+  const sessionHash = accountModes ? sha(bearer(req)!) : undefined;
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
   const freshDriver = (await one('SELECT id, role, status, vehicle, approved_at FROM users WHERE id = ?', user.id));
   if (!freshDriver || freshDriver.role !== 'driver' || freshDriver.status !== 'active') fail(403, 'blocked');
   user.vehicle = freshDriver!.vehicle;
   if (body.offerId !== undefined || body.leaseNonce !== undefined) {
+    if (accountModes && !await captainOnline(persistence, user.id, Date.now(), sessionHash)) fail(409, 'captain_offline');
     const dispatched = await dispatch.acceptOffer({ driverId: user.id, orderId: Number(params[0]), offerId: body.offerId, leaseNonce: body.leaseNonce, capacityProtocol: body.capacityProtocol, expectedRequirementsRevision: body.expectedRequirementsRevision }, guardRideAssignment, async () => {
       const offered = (await getOrder(Number(params[0]), user));
       if (!enabledServices.includes(offered.service)) fail(409, 'service_unavailable');
@@ -4684,7 +4702,8 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
   if (order.status !== 'searching') fail(409, 'already_taken'); // say so before any cash message; the UPDATE below still decides
   const { effectivePrice, loweredAgorot } = resolveShopAcceptFee(order, body.deliveryFee);
   // The driver checks shared with the admin assign (driver-refusal.ts). Parcels stack up to PARCEL_LOAD; rides and freight are exclusive.
-  const refused = await driverRefusal({ one, enabledServices, servesFor, canTake, activeLoad, guardCashCap, permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE, modeRefusal: profileAssignmentRefusal,
+  const refused = await driverRefusal({ one, enabledServices, servesFor, canTake, activeLoad, guardCashCap, permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE,
+    modeRefusal: (refusalOrder, id) => profileAssignmentRefusal(refusalOrder, id, sessionHash),
     documentRefusal: id => eligibility.documentRefusal(id) },
     { id: order.id, service: order.service, price: effectivePrice, scheduled_for: order.scheduledFor, shared: order.shared, option: order.option }, freshDriver!, rate);
   if (refused) fail(409, refused);

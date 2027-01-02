@@ -249,16 +249,40 @@ export async function setTownPaused(db: Persistence, city: string, paused: boole
   return { city, paused, changed: true };
 }
 
+function isOpenPoolActor(driver: { role: string; status?: string }, order: Row): boolean {
+  if (driver.role !== 'driver') return false;
+  if (driver.status !== 'active') return false;
+  return order.status === 'searching';
+}
+
+function driverFitsOrderService(vehicle: string | null | undefined, order: Row): boolean {
+  const enabled = (process.env.WIND_ENABLED_SERVICES ?? 'parcel').split(',').map(service => service.trim());
+  if (!services.includes(order.service)) return false;
+  if (!enabled.includes(order.service)) return false;
+  const carried = vehicleServices[vehicle as Vehicle] ?? [];
+  return carried.includes(order.service);
+}
+
+function driverFitsRideSeats(vehicle: string | null | undefined, order: Row): boolean {
+  if (order.service !== 'ride') return true;
+  if (order.option == null) return true;
+  return rideSeatDemand(String(order.option)) <= seatsFor(vehicle as Vehicle);
+}
+
+function orderReleasedForPool(order: Row, now: number): boolean {
+  if (order.scheduled_for == null) return true;
+  return Number(order.scheduled_for) <= now + eligibilityDefaults.scheduleReleaseMinutes * 60_000;
+}
+
 /** The open pool is browsable only by an active driver whose own vehicle may carry the
  *  service, once a scheduled order is released, and never by a driver who released it
  *  or an enrolled captain whose papers lapsed (P63.3). Parties read their orders without it. */
 export async function openToDriver(db: Persistence, driver: { id: number; role: string; status?: string; vehicle?: string | null },
   order: Row, now = Date.now()): Promise<boolean> {
-  if (driver.role !== 'driver' || driver.status !== 'active' || order.status !== 'searching') return false;
-  const enabled = (process.env.WIND_ENABLED_SERVICES ?? 'parcel').split(',').map(service => service.trim());
-  if (!services.includes(order.service) || !enabled.includes(order.service)) return false;
-  if (!(vehicleServices[driver.vehicle as Vehicle] ?? []).includes(order.service)) return false;
-  if (order.scheduled_for != null && Number(order.scheduled_for) > now + eligibilityDefaults.scheduleReleaseMinutes * 60_000) return false;
+  if (!isOpenPoolActor(driver, order)) return false;
+  if (!driverFitsOrderService(driver.vehicle, order)) return false;
+  if (!driverFitsRideSeats(driver.vehicle, order)) return false;
+  if (!orderReleasedForPool(order, now)) return false;
   if (await orderTownPaused(db, order)) return false;
   if (await driverDocumentRefusal(db, driver.id, now)) return false;
   if (await orderPairBlocked(db, Number(order.id), driver.id)) return false;

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fixture } from './eligibility-support.mjs';
 import { startApiProcess } from './support/api-process.mjs';
 import { apiCaller } from './support/api.mjs';
-import { Eligibility } from '../server/domain/eligibility.ts';
+import { Eligibility, openToDriver } from '../server/domain/eligibility.ts';
 const eligibility=fx=>new Eligibility(fx.db,(status,message)=>{throw Object.assign(new Error(message),{status});});
 const f=await fixture('eligibility');
 const {db,call,d1,admin}=f;
@@ -107,6 +107,17 @@ try {
   assert.equal(await eligibility(g).documentRefusal(g.d1.user.id),null);
   assert.equal((await g.call(`/orders/${open.id}`,{token:g.d1.token})).id,open.id,'renewed papers restore direct order reads');
   assert.ok((await g.call('/jobs',{token:g.d1.token})).some(job=>job.id===open.id),'renewed papers restore the board');
+  // CON-02: openToDriver rejects oversized rides whose seat demand exceeds the vehicle's seat capacity.
+  const prevEnabled = process.env.WIND_ENABLED_SERVICES;
+  process.env.WIND_ENABLED_SERVICES = 'parcel,ride';
+  try {
+    const motoActor = { id: g.d2.user.id, role: 'driver', status: 'active', vehicle: 'motorcycle' };
+    assert.equal(await openToDriver(g.db, motoActor, { id: open.id, service: 'ride', option: '4', status: 'searching', pickup_city: 'ramallah', dropoff_city: 'ramallah' }), false, 'motorcycle cannot view 4-seat ride scope');
+    assert.equal(await openToDriver(g.db, motoActor, { id: open.id, service: 'ride', option: '1', status: 'searching', pickup_city: 'ramallah', dropoff_city: 'ramallah' }), true, 'motorcycle can view 1-seat ride scope');
+  } finally {
+    if (prevEnabled === undefined) delete process.env.WIND_ENABLED_SERVICES;
+    else process.env.WIND_ENABLED_SERVICES = prevEnabled;
+  }
   console.log('P63.3 document expiry: enrolled captain loses board, scope, offer, accept and admin assign, keeps custody to completion; legacy driver untouched passed');
 } finally {await g.close();}
 
