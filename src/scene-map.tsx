@@ -97,20 +97,20 @@ function useWebMounted() {
   return mounted;
 }
 
-function renderSceneMapFailure({ fill, height, ground, fallback, insets, failure, retryLabel, onRetry, styles }: {
+function renderSceneMapFailure({ fill, height, ground, fallback, insets, failure, c, onRetry, styles }: {
   fill?: boolean; height: number; ground: string; fallback?: ReactNode;
   insets: { top: number; bottom: number; left: number; right: number };
-  failure?: string; retryLabel: string; onRetry: () => void; styles: ReturnType<typeof useStyles>;
+  failure?: string; c: { retry: string }; onRetry: () => void; styles: ReturnType<typeof useStyles>;
 }) {
   return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
     {fallback ?? <View style={[StyleSheet.absoluteFill, { backgroundColor: ground }]} />}
     <ScrollView style={{ position: 'absolute', ...insets }} contentContainerStyle={styles.slot}>
       <Pressable onPress={onRetry} accessibilityRole="button"
         accessibilityLiveRegion={failure ? 'polite' : 'none'}
-        accessibilityLabel={aloud(failure ? `${failure} — ${retryLabel}` : retryLabel)}
+        accessibilityLabel={aloud(failure ? `${failure} — ${c.retry}` : c.retry)}
         style={styles.retry}>
         {!!failure && <Text maxFontSizeMultiplier={maxScale} style={styles.failText}>{failure}</Text>}
-        <Text maxFontSizeMultiplier={maxScale} style={styles.retryText}>{retryLabel}</Text>
+        <Text maxFontSizeMultiplier={maxScale} style={styles.retryText}>{c.retry}</Text>
       </Pressable>
     </ScrollView>
   </View>;
@@ -244,7 +244,7 @@ function buildMapUpdate(
 
 function renderLoadingOverlay(ground: string, color: string, label: string | undefined, styles: ReturnType<typeof useStyles>) {
   return <View style={[StyleSheet.absoluteFill, styles.cover, { backgroundColor: ground }]} pointerEvents="none"
-    accessible accessibilityRole="progressbar" accessibilityLiveRegion="polite" accessibilityLabel={label}>
+    accessible accessibilityRole="progressbar" accessibilityLiveRegion="polite" accessibilityLabel={aloud(label)}>
     <ActivityIndicator color={color} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden />
   </View>;
 }
@@ -280,7 +280,7 @@ export function SceneMapView(props: SceneMapProps) {
     return renderSceneMapFailure({
       fill, height, ground, fallback: props.fallback, insets: resolveFailureInsets(insets),
       failure: resolveFailureMessage(mode, props.onFail, c.mapLoadFailed),
-      retryLabel: c.retry, onRetry: () => setAttempt(n => n + 1), styles,
+      c, onRetry: () => setAttempt(n => n + 1), styles,
     });
   }
   const liveDriver = buildLiveDriver(driver, props.driverVehicle);
@@ -289,7 +289,7 @@ export function SceneMapView(props: SceneMapProps) {
   const config = buildMapConfig(props, { language, still, night, margin, liveDriver, dot, spokenLabel, c });
   const update = buildMapUpdate(props, { night, margin, liveDriver, dot, spokenLabel });
   return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
-    {drawn !== run && renderLoadingOverlay(ground, palette.forest, aloud(c.loadingState), styles)}
+    {drawn !== run && renderLoadingOverlay(ground, palette.forest, c.loadingState, styles)}
     {webMounted && <MapPage key={run} config={config} update={update} height={height} fill
       onCenter={props.onCenter} onZoom={props.onZoom} onGesture={props.onGesture} onMoving={props.onMoving}
       onPoi={props.onPoi} onCredits={props.onCredits} onAerialFallback={props.onAerialFallback}
